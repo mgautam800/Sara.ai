@@ -1,0 +1,6 @@
+{
+  "name": "SARA Ultimate",
+  "description": "Smart Advanced Responsive Assistant - Local-First Multi-Agent AI Operating Assistant",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

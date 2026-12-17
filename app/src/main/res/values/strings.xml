@@ -1,0 +1,43 @@
+<resources>
+    <string name="app_name">SARA Ultimate</string>
+    <string name="app_full_name">Smart Advanced Responsive Assistant</string>
+    <string name="app_tagline">Auto Online/Offline AI Operating Assistant</string>
+
+    <!-- Navigation -->
+    <string name="nav_home">Core</string>
+    <string name="nav_live">Live</string>
+    <string name="nav_memory">Memory</string>
+    <string name="nav_agents">Agents</string>
+    <string name="nav_settings">Settings</string>
+    <string name="skydive_edition_subtitle">Android Skydive Edition • AI Computer Control</string>
+
+    <!-- Simple Home Deck -->
+    <string name="sara_start">SARA START</string>
+    <string name="sara_stop_listening">STOP LISTENING</string>
+    <string name="sara_stop_action">STOP</string>
+    <string name="command_input_hint">Search ya voice command likhein...</string>
+    <string name="home_emergency_stop">EMERGENCY STOP</string>
+    <string name="home_resume_core">RESUME</string>
+
+    <!-- Agents -->
+    <string name="agents_title">9 Specialized Agents</string>
+    <string name="agents_subtitle">Tap any agent to inspect active capabilities and security rules.</string>
+    <string name="agent_boundaries_title">Security &amp; Policy Boundaries</string>
+    <string name="agent_responsibilities_title">Core Responsibilities</string>
+
+    <!-- Settings -->
+    <string name="settings_title">SARA Settings</string>
+    <string name="settings_language_section">Language (Hindi • Hinglish • English)</string>
+    <string name="settings_mode_section">Auto Online / Offline Mode</string>
+    <string name="settings_voice_section">Voice &amp; Speech Controls</string>
+    <string name="settings_voice_toggle">Speak Responses Aloud (TTS)</string>
+
+    <!-- Content descriptions -->
+    <string name="cd_sara_core_artwork">SARA holographic neural core artwork</string>
+    <string name="cd_sara_animated_core">One-click SARA Start button</string>
+    <string name="cd_back_button">Navigate back</string>
+    <string name="cd_emergency_stop">Emergency stop assistant</string>
+    <string name="cd_battery_status">Device battery status</string>
+    <string name="cd_send_command">Execute command</string>
+    <string name="accessibility_service_description">Allows SARA Ultimate (only when explicitly enabled by you) to read visible non-password UI elements, detect the foreground app, enter text in search fields, and perform verified tap, scroll, Back, and Home actions for voice-driven tasks.</string>
+</resources>
