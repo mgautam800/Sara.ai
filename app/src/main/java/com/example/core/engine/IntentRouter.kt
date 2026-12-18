@@ -211,64 +211,93 @@ class IntentRouter(
                     ),
                 )
             } catch (e: TimeoutCancellationException) {
-                val msg = "Online AI timed out. Internet connection check karke dobara try karein."
-                SaraErrorLogger.warn(TAG, "$msg (${e.localizedMessage})")
-                executionHistory.recordExecution(
-                    command = effectivePrompt,
-                    intentType = classified.intentType.name,
-                    agentId = targetAgent,
-                    success = false,
-                    resultMessage = msg,
-                )
-                emit(
-                    RoutedResponseEvent.Completed(
-                        agentId = targetAgent,
-                        runMode = EffectiveRunMode.ONLINE,
-                        finalText = msg,
-                        isError = true,
-                        suggestedWebSearchQuery = searchQueryForBubble,
-                    ),
-                )
+                val localFlow = aiStreamer.streamLocalServerTurn(effectivePrompt, conversationId, languageMode, excludeMessageId)
+                var localReply = ""
+                if (localFlow != null) {
+                    runCatching {
+                        localFlow.collect { chunk ->
+                            localReply = chunk
+                            emit(RoutedResponseEvent.Streaming(targetAgent, EffectiveRunMode.OFFLINE, chunk))
+                        }
+                    }
+                }
+                if (localReply.isNotBlank()) {
+                    executionHistory.recordExecution(effectivePrompt, classified.intentType.name, targetAgent, true, localReply.take(120))
+                    emit(RoutedResponseEvent.Completed(targetAgent, EffectiveRunMode.OFFLINE, localReply, suggestedWebSearchQuery = searchQueryForBubble))
+                } else {
+                    val msg = "Online AI timed out. Internet connection check karke dobara try karein."
+                    SaraErrorLogger.warn(TAG, "$msg (${e.localizedMessage})")
+                    executionHistory.recordExecution(effectivePrompt, classified.intentType.name, targetAgent, false, msg)
+                    emit(RoutedResponseEvent.Completed(targetAgent, EffectiveRunMode.ONLINE, msg, isError = true, suggestedWebSearchQuery = searchQueryForBubble))
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                val msg = "Online AI error: ${e.localizedMessage ?: "Unable to connect to Gemini AI."}"
-                SaraErrorLogger.error(TAG, msg, e)
-                executionHistory.recordExecution(
-                    command = effectivePrompt,
-                    intentType = classified.intentType.name,
-                    agentId = targetAgent,
-                    success = false,
-                    resultMessage = msg,
-                )
+                val localFlow = aiStreamer.streamLocalServerTurn(effectivePrompt, conversationId, languageMode, excludeMessageId)
+                var localReply = ""
+                if (localFlow != null) {
+                    runCatching {
+                        localFlow.collect { chunk ->
+                            localReply = chunk
+                            emit(RoutedResponseEvent.Streaming(targetAgent, EffectiveRunMode.OFFLINE, chunk))
+                        }
+                    }
+                }
+                if (localReply.isNotBlank()) {
+                    executionHistory.recordExecution(effectivePrompt, classified.intentType.name, targetAgent, true, localReply.take(120))
+                    emit(RoutedResponseEvent.Completed(targetAgent, EffectiveRunMode.OFFLINE, localReply, suggestedWebSearchQuery = searchQueryForBubble))
+                } else {
+                    val msg = "Online AI error: ${e.localizedMessage ?: "Unable to connect to Gemini AI."}"
+                    SaraErrorLogger.error(TAG, msg, e)
+                    executionHistory.recordExecution(effectivePrompt, classified.intentType.name, targetAgent, false, msg)
+                    emit(RoutedResponseEvent.Completed(targetAgent, EffectiveRunMode.ONLINE, msg, isError = true, suggestedWebSearchQuery = searchQueryForBubble))
+                }
+            }
+        } else {
+            val localFlow = if (attachmentUri == null) {
+                aiStreamer.streamLocalServerTurn(effectivePrompt, conversationId, languageMode, excludeMessageId)
+            } else {
+                null
+            }
+            var localReply = ""
+            if (localFlow != null) {
+                runCatching {
+                    localFlow.collect { chunk ->
+                        localReply = chunk
+                        emit(RoutedResponseEvent.Streaming(targetAgent, EffectiveRunMode.OFFLINE, chunk))
+                    }
+                }
+            }
+            if (localReply.isNotBlank()) {
+                executionHistory.recordExecution(effectivePrompt, classified.intentType.name, targetAgent, true, localReply.take(120))
                 emit(
                     RoutedResponseEvent.Completed(
                         agentId = targetAgent,
-                        runMode = EffectiveRunMode.ONLINE,
-                        finalText = msg,
-                        isError = true,
+                        runMode = EffectiveRunMode.OFFLINE,
+                        finalText = localReply,
+                        isError = false,
+                        suggestedWebSearchQuery = searchQueryForBubble,
+                    ),
+                )
+            } else {
+                val offlineReply = when (languageMode) {
+                    LanguageMode.HINDI ->
+                        "अभी ऑफ़लाइन मोड सक्रिय है। ऑफ़लाइन में आप ऐप खोल सकते हैं, अनइंस्टॉल/सेटिंग्स डायलॉग खोल सकते हैं, स्क्रीनशॉट ले सकते हैं, और मेमोरी देख सकते हैं। AI कोडिंग, रिसर्च और बातचीत के लिए इंटरनेट ऑन करें या Local AI Server (127.0.0.1:8080) कनेक्ट करें।"
+                    LanguageMode.ENGLISH ->
+                        "Offline mode is active. Offline you can launch/uninstall apps, open all Android Settings, take screenshots, query Memory, and run Diagnostics. Connect to internet or a local llama.cpp server (127.0.0.1:8080) for full AI chat."
+                    else ->
+                        "Abhi Offline mode active hai. Offline mein aap apps khol/uninstall kar sakte hain, all Settings open kar sakte hain, screenshot le sakte hain, aur Memory check kar sakte hain. Full AI ke liye internet on karein ya Local Server (127.0.0.1:8080) connect karein."
+                }
+                emit(
+                    RoutedResponseEvent.Completed(
+                        agentId = targetAgent,
+                        runMode = EffectiveRunMode.OFFLINE,
+                        finalText = offlineReply,
+                        isError = false,
                         suggestedWebSearchQuery = searchQueryForBubble,
                     ),
                 )
             }
-        } else {
-            val offlineReply = when (languageMode) {
-                LanguageMode.HINDI ->
-                    "अभी ऑफ़लाइन मोड सक्रिय है। ऑफ़लाइन में आप ऐप खोल सकते हैं, अनइंस्टॉल/सेटिंग्स डायलॉग खोल सकते हैं, स्क्रीनशॉट ले सकते हैं, और मेमोरी देख सकते हैं। AI कोडिंग, रिसर्च और बातचीत के लिए इंटरनेट ऑन करें।"
-                LanguageMode.ENGLISH ->
-                    "Offline mode is active. Offline you can launch/uninstall apps, open all Android Settings, take screenshots, query Memory, and run Diagnostics. Connect to internet for Online AI coding, form drafting, and research."
-                else ->
-                    "Abhi Offline mode active hai. Offline mein aap apps khol/uninstall kar sakte hain, all Settings open kar sakte hain, screenshot le sakte hain, aur Memory check kar sakte hain. AI coding, form fill, aur Google research ke liye internet on karein."
-            }
-            emit(
-                RoutedResponseEvent.Completed(
-                    agentId = targetAgent,
-                    runMode = EffectiveRunMode.OFFLINE,
-                    finalText = offlineReply,
-                    isError = false,
-                    suggestedWebSearchQuery = searchQueryForBubble,
-                ),
-            )
         }
     }
 }

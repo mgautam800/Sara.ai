@@ -3,6 +3,7 @@ package com.example.diagnostics
 import android.content.Context
 import android.media.projection.MediaProjectionManager
 import android.os.Build
+import com.example.core.ai.LocalAiServerProvider
 import com.example.core.device.DeviceTelemetryProvider
 import com.example.core.device.NetworkMonitor
 import com.example.core.engine.ActionPermissionChecker
@@ -10,6 +11,8 @@ import com.example.core.engine.ExecutionHistory
 import com.example.core.voice.SaraAudioSessionManager
 import com.example.core.voice.VoiceRecognitionEngine
 import com.example.data.local.SaraDatabase
+import com.example.data.local.SaraPreferencesStore
+import com.example.services.BackgroundHttpServerState
 import com.example.services.BackgroundServiceState
 import com.example.services.SaraAccessibilityService
 import com.example.services.SaraServiceHealthMonitor
@@ -61,6 +64,9 @@ class SaraDiagnostics(
     private val telemetryProvider: DeviceTelemetryProvider,
     private val executionHistory: ExecutionHistory,
     private val database: SaraDatabase,
+    private val localAiServerProvider: LocalAiServerProvider? = null,
+    private val preferencesStore: SaraPreferencesStore? = null,
+    private val backgroundServerStateProvider: () -> BackgroundHttpServerState = { BackgroundHttpServerState() },
 ) {
     private val appContext = context.applicationContext
 
@@ -139,18 +145,40 @@ class SaraDiagnostics(
             ),
         )
 
-        // 5. AI Provider (Firebase AI Logic + Network)
+        // 5. AI Provider (Firebase AI Logic + Local llama.cpp Server + Network)
         val firebaseReady = runCatching { FirebaseApp.getApps(appContext).isNotEmpty() }.getOrDefault(false)
+        val prefs = runCatching { preferencesStore?.getSnapshot() }.getOrNull()
+        val provider = localAiServerProvider
+        val localHealth = if (prefs != null && prefs.localAiEnabled && provider != null) {
+            runCatching { provider.checkHealth(prefs.localAiEndpoint) }.getOrNull()
+        } else {
+            null
+        }
         val aiStatus = when {
+            firebaseReady && network.isOnline -> CheckStatus.PASS
+            localHealth?.reachable == true -> CheckStatus.PASS
             !firebaseReady -> CheckStatus.FAIL
-            !network.isOnline -> CheckStatus.NOT_AVAILABLE
-            else -> CheckStatus.PASS
+            else -> CheckStatus.NOT_AVAILABLE
         }
         items.add(
             DiagnosticItem(
-                name = "AI Provider & Network",
+                name = "AI Provider & Local LLM Server",
                 status = aiStatus,
-                detail = "FirebaseInitialized=$firebaseReady, Online=${network.isOnline} (${network.transportLabel})",
+                detail = "Firebase=$firebaseReady, Online=${network.isOnline} (${network.transportLabel}), LocalServer=${localHealth?.reachable ?: false} (${prefs?.localAiEndpoint ?: "http://127.0.0.1:8080"})",
+            ),
+        )
+
+        // 5b. Embedded Background HTTP Server (:8765)
+        val httpServerState = backgroundServerStateProvider()
+        items.add(
+            DiagnosticItem(
+                name = "SARA Background HTTP Backend",
+                status = if (httpServerState.isRunning) CheckStatus.PASS else CheckStatus.NOT_AVAILABLE,
+                detail = if (httpServerState.isRunning) {
+                    "Listening at ${httpServerState.baseUrl} (${httpServerState.requestCount} requests)"
+                } else {
+                    "Stopped (Enable Background Backend Server or Start Voice Service)"
+                },
             ),
         )
 

@@ -70,6 +70,7 @@ class SaraForegroundService : Service() {
                 container.continuousVoiceSession.resume()
                 container.serviceHealthMonitor.markRunning(paused = false)
                 container.overlayController.setShowPersistentVoicePill(true)
+                ensureBackendServerStarted()
                 startListeningLoopIfNeeded()
             }
 
@@ -81,9 +82,10 @@ class SaraForegroundService : Service() {
                     stopGracefully()
                     return START_NOT_STICKY
                 }
-                ensureForegroundStarted(isPaused = false, detail = "Wake monitor active • Safe single-session audio.")
+                ensureForegroundStarted(isPaused = false, detail = "Voice + Backend Server active on 127.0.0.1")
                 container.serviceHealthMonitor.markRunning(paused = false)
                 container.overlayController.setShowPersistentVoicePill(true)
+                ensureBackendServerStarted()
                 startListeningLoopIfNeeded()
                 startHeartbeat()
             }
@@ -91,6 +93,22 @@ class SaraForegroundService : Service() {
 
         // START_NOT_STICKY prevents Android 14/15 SecurityException on background FGS auto-restarts
         return START_NOT_STICKY
+    }
+
+    private fun ensureBackendServerStarted() {
+        serviceScope.launch {
+            val prefs = runCatching { container.preferencesStore.getSnapshot() }.getOrNull() ?: return@launch
+            if (prefs.backgroundServerEnabled) {
+                val started = container.backgroundHttpServer.start(preferredPort = prefs.backgroundServerPort)
+                if (started) {
+                    val s = container.backgroundHttpServer.state.value
+                    updateNotification(
+                        isPaused = container.continuousVoiceSession.isPaused.value,
+                        detail = "Voice + Backend Server: ${s.baseUrl}",
+                    )
+                }
+            }
+        }
     }
 
     private fun ensureForegroundStarted(isPaused: Boolean, detail: String) {
@@ -178,100 +196,8 @@ class SaraForegroundService : Service() {
         updateNotification(isPaused = false, detail = "Running: ${command.take(36)}")
         var finalReply = ""
         try {
-            val prefs = container.preferencesStore.getSnapshot()
-            val telemetry = container.telemetryProvider.readBatteryTelemetry()
-            container.networkMonitor.refreshNow()
-            val network = container.networkMonitor.networkStatus.value
-            val convId = container.conversationRepository.getOrCreateActiveConversation()
-
-            val runMode = if (prefs.operatingMode.name == "OFFLINE") {
-                EffectiveRunMode.OFFLINE
-            } else if (network.isOnline) {
-                EffectiveRunMode.ONLINE
-            } else {
-                EffectiveRunMode.OFFLINE
-            }
-
-            val userMsgId = container.conversationRepository.appendMessage(
-                conversationId = convId,
-                role = MessageRole.USER,
-                text = command,
-                agentId = com.example.core.model.AgentId.PERSONAL_ASSISTANT,
-                runMode = runMode,
-                updateTitleFromPrompt = command,
-            )
-
-            val securityPrefs = SecurityApprovalPreferences(
-                confirmBeforeMessages = prefs.confirmBeforeMessages,
-                confirmBeforeSocialActions = prefs.confirmBeforeSocialActions,
-                confirmBeforePurchases = prefs.confirmBeforePurchases,
-                allowCloudScreenUpload = prefs.allowCloudScreenUpload,
-            )
-            val skydivePlan = container.skydiveAutomationEngine.tryPlan(command, securityPrefs)
-
-            if (skydivePlan != null) {
-                val outcome = container.skydiveAutomationEngine.executePlan(
-                    plan = skydivePlan,
-                    effectiveRunMode = runMode,
-                    languageMode = prefs.languageMode,
-                    allowCloudScreenUpload = prefs.allowCloudScreenUpload,
-                )
-                finalReply = outcome.message
-                container.conversationRepository.appendMessage(
-                    conversationId = convId,
-                    role = MessageRole.SARA,
-                    text = outcome.message,
-                    agentId = outcome.agentId,
-                    runMode = runMode,
-                    isError = outcome.isError,
-                )
-                if (!outcome.isError && prefs.speakResponsesAloud) {
-                    container.speechEngine.speak(
-                        text = outcome.message,
-                        languageMode = prefs.languageMode,
-                        voiceGender = prefs.voiceGender,
-                        speed = prefs.speechSpeed,
-                        pitch = prefs.speechPitch,
-                    )
-                }
-            } else {
-                container.intentRouter.routeAndExecute(
-                    rawCommand = command,
-                    conversationId = convId,
-                    effectiveRunMode = runMode,
-                    languageMode = prefs.languageMode,
-                    telemetry = telemetry,
-                    networkStatus = network,
-                    excludeMessageId = userMsgId,
-                ).collect { event ->
-                    if (event is RoutedResponseEvent.Completed) {
-                        val replyText = if (event.requiresScreenshotConsent) {
-                            SaraNotificationManager.showScreenshotConsentPromptNotification(this@SaraForegroundService)
-                            "Background se screenshot capture ke liye screen par SARA notification tap karke MediaProjection consent allow karein."
-                        } else {
-                            event.finalText
-                        }
-                        finalReply = replyText
-                        container.conversationRepository.appendMessage(
-                            conversationId = convId,
-                            role = MessageRole.SARA,
-                            text = replyText,
-                            agentId = event.agentId,
-                            runMode = event.runMode,
-                            isError = event.isError,
-                        )
-                        if (!event.isError && prefs.speakResponsesAloud) {
-                            container.speechEngine.speak(
-                                text = replyText,
-                                languageMode = prefs.languageMode,
-                                voiceGender = prefs.voiceGender,
-                                speed = prefs.speechSpeed,
-                                pitch = prefs.speechPitch,
-                            )
-                        }
-                    }
-                }
-            }
+            val outcome = container.executeBackendCommand(command = command, speakAloud = true)
+            finalReply = outcome.reply
         } catch (ce: CancellationException) {
             throw ce
         } catch (t: Throwable) {
@@ -300,6 +226,7 @@ class SaraForegroundService : Service() {
         prefsCollectorJob?.cancel()
         loopStarterJob?.cancel()
         container.continuousVoiceSession.stop()
+        container.backgroundHttpServer.stop()
         container.overlayController.setShowPersistentVoicePill(false)
         container.serviceHealthMonitor.markStopped()
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
@@ -311,6 +238,7 @@ class SaraForegroundService : Service() {
         prefsCollectorJob?.cancel()
         loopStarterJob?.cancel()
         container.continuousVoiceSession.stop()
+        container.backgroundHttpServer.stop()
         container.overlayController.setShowPersistentVoicePill(false)
         container.serviceHealthMonitor.markStopped()
         serviceScope.cancel()

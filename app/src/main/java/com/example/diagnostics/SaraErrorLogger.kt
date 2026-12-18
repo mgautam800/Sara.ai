@@ -25,17 +25,17 @@ object SaraErrorLogger {
     val logs: StateFlow<List<SaraLogEntry>> = _logs.asStateFlow()
 
     fun info(tag: String, message: String) {
-        Log.i(tag, message)
+        runCatching { Log.i(tag, message) }
         append(tag, "INFO", message)
     }
 
     fun warn(tag: String, message: String) {
-        Log.w(tag, message)
+        runCatching { Log.w(tag, message) }
         append(tag, "WARN", message)
     }
 
     fun error(tag: String, message: String, throwable: Throwable? = null) {
-        Log.e(tag, message, throwable)
+        runCatching { Log.e(tag, message, throwable) }
         val detail = if (throwable != null) "$message (${throwable.javaClass.simpleName}: ${throwable.localizedMessage})" else message
         append(tag, "ERROR", detail)
     }

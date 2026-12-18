@@ -92,9 +92,18 @@ fun AiProviderSettingsScreen(
     onChangeSpeechPitch: (Float) -> Unit,
     onToggleSpeakAloud: (Boolean) -> Unit,
     onBack: () -> Unit,
+    onSaveLocalAiConfig: (String, String, Boolean) -> Unit = { _, _, _ -> },
+    onTestLocalAiServer: () -> Unit = {},
+    onToggleBackgroundServer: (Boolean) -> Unit = {},
 ) {
     BackHandler(onBack = onBack)
+    val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
     val isOnline = uiState.effectiveRunMode == EffectiveRunMode.ONLINE
+    var endpointDraft by remember(uiState.localAiEndpoint) { mutableStateOf(uiState.localAiEndpoint) }
+    var modelDraft by remember(uiState.localAiModel) { mutableStateOf(uiState.localAiModel) }
+    val serverRunning = uiState.backgroundServerState.isRunning
+    val serverUrl = uiState.backgroundServerState.baseUrl
 
     SettingsSubScreenScaffold(
         title = "AI Provider & Voice Engine",
@@ -119,14 +128,116 @@ fun AiProviderSettingsScreen(
                     )
                     Text(
                         text = if (isOnline) {
-                            "Authenticated via Firebase App Check (no hardcoded API keys)."
+                            "Authenticated via Firebase App Check with automatic local server failover."
                         } else {
-                            "Zero network requests. On-device commands, notes, diagnostics & settings remain available."
+                            "Zero cloud traffic. Uses on-device automation + optional local llama.cpp HTTP server."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = SaraTextSecondary,
                     )
                 }
+            }
+        }
+
+        SaraGlassCard(borderColor = if (serverRunning) SaraCyan else SaraAmber) {
+            Text(
+                text = "SARA Background HTTP Backend",
+                style = MaterialTheme.typography.titleMedium,
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            TogglePreferenceRow(
+                label = "Run Local HTTP Backend (${uiState.backgroundServerPort})",
+                checked = uiState.backgroundServerEnabled,
+                onCheckedChange = onToggleBackgroundServer,
+                testTag = "ai_bg_server_switch",
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = if (serverRunning) {
+                    "Listening at $serverUrl • Handled ${uiState.backgroundServerState.requestCount} requests"
+                } else {
+                    uiState.backgroundServerState.lastError ?: "Background HTTP server is stopped."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = if (serverRunning) SaraEmerald else SaraTextSecondary,
+            )
+            if (serverRunning) {
+                Spacer(modifier = Modifier.height(10.dp))
+                OutlinedButton(
+                    onClick = {
+                        launchSettingsIntent(context, Intent(Intent.ACTION_VIEW, Uri.parse(serverUrl)))
+                    },
+                    border = BorderStroke(1.dp, SaraCyan.copy(alpha = 0.65f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("ai_open_web_btn"),
+                ) {
+                    Text("Open SARA Web UI in Browser")
+                }
+            }
+        }
+
+        SaraGlassCard(borderColor = SaraViolet.copy(alpha = 0.6f)) {
+            Text(
+                text = "Local AI Server (llama.cpp / OpenAI-Compatible)",
+                style = MaterialTheme.typography.titleMedium,
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            TogglePreferenceRow(
+                label = "Enable Local LLM Failover & Offline AI",
+                checked = uiState.localAiEnabled,
+                onCheckedChange = { enabled ->
+                    onSaveLocalAiConfig(endpointDraft, modelDraft, enabled)
+                },
+                testTag = "ai_local_enabled_switch",
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            SaraOutlinedTextField(
+                value = endpointDraft,
+                onValueChange = { endpointDraft = it },
+                label = { Text("Server Endpoint URL") },
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("ai_local_endpoint_input"),
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            SaraOutlinedTextField(
+                value = modelDraft,
+                onValueChange = { modelDraft = it },
+                label = { Text("Model Name") },
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("ai_local_model_input"),
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            Button(
+                onClick = {
+                    focusManager.clearFocus()
+                    onSaveLocalAiConfig(endpointDraft, modelDraft, uiState.localAiEnabled)
+                    onTestLocalAiServer()
+                },
+                enabled = !uiState.isTestingLocalAi,
+                colors = ButtonDefaults.buttonColors(containerColor = SaraViolet),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("ai_local_test_btn"),
+            ) {
+                Text(
+                    text = if (uiState.isTestingLocalAi) "Testing Local Server..." else "Save & Test Local Server",
+                    color = Color.White,
+                )
+            }
+            uiState.localAiHealth?.let { health ->
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = health.detail,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (health.reachable) SaraEmerald else SaraAmber,
+                )
             }
         }
 

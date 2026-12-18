@@ -1,0 +1,1198 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SARA AI — Voice &amp; Hybrid Assistant Web Interface</title>
+  <style>
+    :root {
+      --bg: #030307;
+      --surface: rgba(18, 12, 36, 0.85);
+      --surface-elevated: rgba(28, 19, 54, 0.92);
+      --border: rgba(139, 92, 246, 0.35);
+      --text: #f3f4f6;
+      --text-muted: #9ca3af;
+      --violet: #8b5cf6;
+      --cyan: #06b6d4;
+      --emerald: #10b981;
+      --amber: #f59e0b;
+      --danger: #ef4444;
+      --glow: rgba(139, 92, 246, 0.45);
+    }
+
+    body.light-theme {
+      --bg: #f4f2fb;
+      --surface: rgba(255, 255, 255, 0.9);
+      --surface-elevated: #ffffff;
+      --border: rgba(109, 40, 217, 0.25);
+      --text: #111827;
+      --text-muted: #4b5563;
+      --violet: #6d28d9;
+      --cyan: #0891b2;
+      --emerald: #059669;
+      --amber: #d97706;
+      --danger: #dc2626;
+      --glow: rgba(109, 40, 217, 0.25);
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      background:
+        radial-gradient(circle at 20% 10%, rgba(139, 92, 246, 0.18), transparent 40%),
+        radial-gradient(circle at 80% 90%, rgba(6, 182, 212, 0.14), transparent 40%),
+        var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      justify-content: center;
+      transition: background 0.3s ease, color 0.3s ease;
+    }
+
+    .app-shell {
+      width: 100%;
+      max-width: 1120px;
+      min-height: 100vh;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 12px 16px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      backdrop-filter: blur(14px);
+    }
+
+    .brand {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .brand-title {
+      font-size: 1.25rem;
+      font-weight: 800;
+      letter-spacing: 0.04em;
+      background: linear-gradient(90deg, var(--cyan), var(--violet), var(--emerald));
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+    }
+
+    .status-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 0.78rem;
+      font-weight: 600;
+      background: var(--surface-elevated);
+      border: 1px solid var(--border);
+      color: var(--text);
+    }
+
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--emerald);
+    }
+
+    .dot.offline { background: var(--amber); }
+    .dot.error { background: var(--danger); }
+
+    .controls-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    button, select, input {
+      font: inherit;
+      color: inherit;
+    }
+
+    .btn {
+      min-height: 44px;
+      padding: 8px 14px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: var(--surface-elevated);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      font-weight: 600;
+      font-size: 0.86rem;
+      transition: transform 0.15s ease, border-color 0.2s ease, background 0.2s ease;
+    }
+
+    .btn:hover { border-color: var(--cyan); }
+    .btn:active { transform: scale(0.97); }
+
+    .btn-primary {
+      background: linear-gradient(135deg, var(--violet), #6d28d9);
+      color: #ffffff;
+      border-color: transparent;
+    }
+
+    .btn-danger {
+      background: rgba(239, 68, 68, 0.16);
+      border-color: rgba(239, 68, 68, 0.6);
+      color: var(--danger);
+    }
+
+    select.btn {
+      padding-right: 10px;
+    }
+
+    .main-grid {
+      flex: 1;
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 14px;
+    }
+
+    @media (min-width: 860px) {
+      .main-grid {
+        grid-template-columns: 360px 1fr;
+      }
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 18px;
+      backdrop-filter: blur(14px);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .orb-stage {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 16px 8px;
+      gap: 14px;
+      text-align: center;
+    }
+
+    .orb-wrap {
+      position: relative;
+      width: 170px;
+      height: 170px;
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+    }
+
+    .orb-ring {
+      position: absolute;
+      inset: 0;
+      border-radius: 50%;
+      border: 2px solid rgba(6, 182, 212, 0.45);
+      box-shadow: 0 0 36px var(--glow), inset 0 0 28px rgba(6, 182, 212, 0.25);
+      animation: spinSlow 9s linear infinite;
+    }
+
+    .orb-core {
+      width: 126px;
+      height: 126px;
+      border-radius: 50%;
+      background: radial-gradient(circle at 35% 30%, var(--cyan), var(--violet) 62%, #1b0f38 100%);
+      box-shadow: 0 0 42px var(--glow);
+      display: grid;
+      place-items: center;
+      color: #ffffff;
+      font-weight: 800;
+      letter-spacing: 0.1em;
+      transition: transform 0.2s ease, box-shadow 0.2s ease;
+    }
+
+    .orb-wrap.listening .orb-core {
+      animation: pulseOrb 1.1s ease-in-out infinite;
+      background: radial-gradient(circle at 35% 30%, #34d399, var(--cyan) 62%, #0f2e3a 100%);
+    }
+
+    .orb-wrap.thinking .orb-core {
+      animation: pulseOrb 0.75s ease-in-out infinite;
+      background: radial-gradient(circle at 35% 30%, #fbbf24, var(--violet) 68%, #221042 100%);
+    }
+
+    .orb-wrap.speaking .orb-core {
+      animation: pulseOrb 0.9s ease-in-out infinite;
+    }
+
+    .orb-wrap.stopped .orb-core {
+      background: radial-gradient(circle at 35% 30%, #f87171, #991b1b 75%, #2b0909 100%);
+      box-shadow: 0 0 24px rgba(239, 68, 68, 0.45);
+    }
+
+    @keyframes spinSlow {
+      to { transform: rotate(360deg); }
+    }
+
+    @keyframes pulseOrb {
+      0%, 100% { transform: scale(1); }
+      50% { transform: scale(1.08); }
+    }
+
+    .progress-box {
+      width: 100%;
+      background: var(--surface-elevated);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      font-size: 0.82rem;
+    }
+
+    .progress-track {
+      width: 100%;
+      height: 6px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.08);
+      overflow: hidden;
+    }
+
+    .progress-fill {
+      width: 0%;
+      height: 100%;
+      background: linear-gradient(90deg, var(--cyan), var(--violet));
+      transition: width 0.25s ease;
+    }
+
+    .quick-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .chip {
+      min-height: 44px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface-elevated);
+      color: var(--cyan);
+      font-size: 0.78rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .chip:hover { border-color: var(--cyan); }
+
+    .chat-panel {
+      min-height: 480px;
+      max-height: 75vh;
+      justify-content: space-between;
+    }
+
+    .chat-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 10px;
+    }
+
+    .chat-log {
+      flex: 1;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding-right: 4px;
+    }
+
+    .bubble {
+      max-width: 86%;
+      padding: 10px 14px;
+      border-radius: 16px;
+      line-height: 1.45;
+      font-size: 0.92rem;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    .bubble.user {
+      align-self: flex-end;
+      background: linear-gradient(135deg, var(--violet), #5b21b6);
+      color: #ffffff;
+      border-bottom-right-radius: 4px;
+    }
+
+    .bubble.sara {
+      align-self: flex-start;
+      background: var(--surface-elevated);
+      border: 1px solid var(--border);
+      border-bottom-left-radius: 4px;
+    }
+
+    .bubble.error {
+      border-color: rgba(239, 68, 68, 0.7);
+      color: #fca5a5;
+    }
+
+    .bubble-meta {
+      font-size: 0.7rem;
+      color: var(--text-muted);
+      margin-top: 4px;
+    }
+
+    .composer {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px;
+      border-radius: 16px;
+      background: var(--surface-elevated);
+      border: 1px solid var(--border);
+    }
+
+    .composer input {
+      flex: 1;
+      min-width: 0;
+      background: transparent;
+      border: none;
+      outline: none;
+      padding: 10px 12px;
+      font-size: 0.95rem;
+    }
+
+    .settings-drawer {
+      display: none;
+      flex-direction: column;
+      gap: 10px;
+      padding: 14px;
+      border-radius: 16px;
+      background: var(--surface-elevated);
+      border: 1px solid var(--border);
+    }
+
+    .settings-drawer.open { display: flex; }
+
+    .field-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 10px;
+    }
+
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      font-size: 0.8rem;
+      color: var(--text-muted);
+    }
+
+    .field input {
+      min-height: 44px;
+      padding: 8px 10px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-title">SARA AI</span>
+        <div class="status-row">
+          <span class="pill" id="netPill"><span class="dot" id="netDot"></span><span id="netLabel">Checking...</span></span>
+          <span class="pill" id="backendPill"><span class="dot offline" id="backendDot"></span><span id="backendLabel">Backend: Checking</span></span>
+          <span class="pill" id="enginePill">Engine: Hybrid</span>
+          <span class="pill" id="batteryPill">Battery: --</span>
+        </div>
+      </div>
+
+      <div class="controls-bar">
+        <select class="btn" id="langSelect" aria-label="Language Selector">
+          <option value="hinglish">Hinglish</option>
+          <option value="hindi">हिंदी (Hindi)</option>
+          <option value="english">English</option>
+        </select>
+        <button class="btn" id="themeBtn" type="button">Theme</button>
+        <button class="btn" id="speakToggleBtn" type="button">Voice TTS: ON</button>
+        <button class="btn" id="settingsBtn" type="button">Settings</button>
+      </div>
+    </header>
+
+    <section class="settings-drawer" id="settingsDrawer" aria-label="AI &amp; Backend Settings">
+      <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;">
+        <strong>SARA Android Backend &amp; Local AI Configuration</strong>
+        <div style="display:flex;gap:8px;">
+          <button class="btn" id="testBackendBtn" type="button">Sync Android Backend</button>
+          <button class="btn" id="testConnBtn" type="button">Test Local AI</button>
+        </div>
+      </div>
+      <div class="field-grid">
+        <label class="field">
+          SARA Android Backend URL
+          <input id="backendUrlInput" type="url" placeholder="http://127.0.0.1:8765" />
+        </label>
+        <label class="field">
+          Local / OpenAI-Compatible AI Endpoint
+          <input id="endpointInput" type="url" placeholder="http://127.0.0.1:8080" />
+        </label>
+        <label class="field">
+          Model Name
+          <input id="modelInput" type="text" placeholder="llama-3.2-3b-instruct" />
+        </label>
+        <label class="field">
+          Optional Bearer API Key (stored locally in browser)
+          <input id="apiKeyInput" type="password" placeholder="Optional for external OpenAI-compatible server" />
+        </label>
+      </div>
+      <small id="endpointStatus" style="color: var(--text-muted);">
+        SARA APK background HTTP backend (port 8765) active hone par sabhi Android automation commands, Room history, aur Hybrid AI seedha yahan se execute hote hain.
+      </small>
+    </section>
+
+    <main class="main-grid">
+      <section class="card">
+        <div class="orb-stage">
+          <div class="orb-wrap" id="orbBtn" role="button" tabindex="0" aria-label="Activate SARA Voice">
+            <div class="orb-ring"></div>
+            <div class="orb-core" id="orbCore">SARA</div>
+          </div>
+          <div>
+            <div id="stateLabel" style="font-weight:700;color:var(--cyan);">STANDBY</div>
+            <div id="subtitleLabel" style="font-size:0.86rem;color:var(--text-muted);margin-top:4px;">
+              Bolein ya niche command type karein
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;width:100%;justify-content:center;">
+            <button class="btn btn-primary" id="micBtn" type="button" style="flex:1;">Voice Start</button>
+            <button class="btn btn-danger" id="stopBtn" type="button">Stop</button>
+          </div>
+        </div>
+
+        <div class="progress-box">
+          <div style="display:flex;justify-content:space-between;">
+            <span id="taskTitle">Task Monitor: Idle</span>
+            <span id="taskPct">0%</span>
+          </div>
+          <div class="progress-track">
+            <div class="progress-fill" id="taskFill"></div>
+          </div>
+        </div>
+
+        <div>
+          <div style="font-size:0.78rem;color:var(--text-muted);margin-bottom:8px;">Quick Commands</div>
+          <div class="quick-chips">
+            <button class="chip" data-cmd="Battery kitni hai?">Battery Status</button>
+            <button class="chip" data-cmd="Abhi time aur date kya hai?">Time &amp; Date</button>
+            <button class="chip" data-cmd="YouTube kholo">Open YouTube</button>
+            <button class="chip" data-cmd="Endpoint health check karo">Check AI Server</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="card chat-panel">
+        <div class="chat-header">
+          <strong>Conversation History</strong>
+          <button class="btn" id="clearChatBtn" type="button">New Chat</button>
+        </div>
+
+        <div class="chat-log" id="chatLog"></div>
+
+        <form class="composer" id="commandForm">
+          <input id="commandInput" type="text" placeholder="Type command in Hindi, Hinglish, or English..." autocomplete="off" />
+          <button class="btn btn-primary" type="submit">Send</button>
+        </form>
+      </section>
+    </main>
+  </div>
+
+  <script>
+    (function () {
+      const STORAGE_PREFS = "sara_web_prefs_v2";
+      const STORAGE_CHAT = "sara_web_chat_v2";
+
+      const detectedOrigin = (window.location && window.location.protocol && window.location.protocol.startsWith("http") && window.location.hostname)
+        ? window.location.origin
+        : "http://127.0.0.1:8765";
+
+      const uiStrings = {
+        hinglish: {
+          subtitle: "Bolein ya niche command type karein",
+          micStart: "Voice Start",
+          micStop: "Listening...",
+          placeholder: "Hindi, Hinglish ya English mein command likhein...",
+          cleared: "Nayi conversation shuru ho gayi hai."
+        },
+        hindi: {
+          subtitle: "बोलें या नीचे कमांड लिखें",
+          micStart: "आवाज़ शुरू करें",
+          micStop: "सुन रही हूँ...",
+          placeholder: "हिंदी, हिंग्लिश या अंग्रेजी में लिखें...",
+          cleared: "नई बातचीत शुरू हो गई है।"
+        },
+        english: {
+          subtitle: "Tap the orb to speak or type a command below",
+          micStart: "Voice Start",
+          micStop: "Listening...",
+          placeholder: "Type a command or question...",
+          cleared: "Started a fresh conversation."
+        }
+      };
+
+      const defaultPrefs = {
+        lang: "hinglish",
+        theme: "dark",
+        speakAloud: true,
+        backendUrl: detectedOrigin,
+        endpoint: "http://127.0.0.1:8080",
+        model: "llama-3.2-3b-instruct",
+        apiKey: ""
+      };
+
+      let prefs = loadPrefs();
+      let messages = loadMessages();
+      let recognition = null;
+      let isListening = false;
+      let isBusy = false;
+      let backendConnected = false;
+      let abortController = null;
+
+      const el = {
+        orbBtn: document.getElementById("orbBtn"),
+        stateLabel: document.getElementById("stateLabel"),
+        subtitleLabel: document.getElementById("subtitleLabel"),
+        micBtn: document.getElementById("micBtn"),
+        stopBtn: document.getElementById("stopBtn"),
+        langSelect: document.getElementById("langSelect"),
+        themeBtn: document.getElementById("themeBtn"),
+        speakToggleBtn: document.getElementById("speakToggleBtn"),
+        settingsBtn: document.getElementById("settingsBtn"),
+        settingsDrawer: document.getElementById("settingsDrawer"),
+        backendUrlInput: document.getElementById("backendUrlInput"),
+        endpointInput: document.getElementById("endpointInput"),
+        modelInput: document.getElementById("modelInput"),
+        apiKeyInput: document.getElementById("apiKeyInput"),
+        testBackendBtn: document.getElementById("testBackendBtn"),
+        testConnBtn: document.getElementById("testConnBtn"),
+        endpointStatus: document.getElementById("endpointStatus"),
+        netDot: document.getElementById("netDot"),
+        netLabel: document.getElementById("netLabel"),
+        backendDot: document.getElementById("backendDot"),
+        backendLabel: document.getElementById("backendLabel"),
+        enginePill: document.getElementById("enginePill"),
+        batteryPill: document.getElementById("batteryPill"),
+        taskTitle: document.getElementById("taskTitle"),
+        taskPct: document.getElementById("taskPct"),
+        taskFill: document.getElementById("taskFill"),
+        chatLog: document.getElementById("chatLog"),
+        commandForm: document.getElementById("commandForm"),
+        commandInput: document.getElementById("commandInput"),
+        clearChatBtn: document.getElementById("clearChatBtn")
+      };
+
+      function loadPrefs() {
+        try {
+          return Object.assign({}, defaultPrefs, JSON.parse(localStorage.getItem(STORAGE_PREFS) || "{}"));
+        } catch (_) {
+          return Object.assign({}, defaultPrefs);
+        }
+      }
+
+      function savePrefs() {
+        localStorage.setItem(STORAGE_PREFS, JSON.stringify(prefs));
+      }
+
+      function loadMessages() {
+        try {
+          const parsed = JSON.parse(localStorage.getItem(STORAGE_CHAT) || "[]");
+          return Array.isArray(parsed) ? parsed : [];
+        } catch (_) {
+          return [];
+        }
+      }
+
+      function saveMessages() {
+        localStorage.setItem(STORAGE_CHAT, JSON.stringify(messages.slice(-50)));
+      }
+
+      function normalizeBackendBase() {
+        return (prefs.backendUrl || detectedOrigin || "http://127.0.0.1:8765").replace(/\/+$/, "");
+      }
+
+      function setOrbState(stateName) {
+        el.orbBtn.className = "orb-wrap " + stateName.toLowerCase();
+        el.stateLabel.textContent = stateName.toUpperCase();
+      }
+
+      function setTaskProgress(label, pct) {
+        el.taskTitle.textContent = label;
+        el.taskPct.textContent = pct + "%";
+        el.taskFill.style.width = pct + "%";
+      }
+
+      function applyPreferences() {
+        document.body.classList.toggle("light-theme", prefs.theme === "light");
+        el.langSelect.value = prefs.lang;
+        const copy = uiStrings[prefs.lang] || uiStrings.hinglish;
+        el.subtitleLabel.textContent = copy.subtitle;
+        el.commandInput.placeholder = copy.placeholder;
+        el.micBtn.textContent = isListening ? copy.micStop : copy.micStart;
+        el.speakToggleBtn.textContent = "Voice TTS: " + (prefs.speakAloud ? "ON" : "OFF");
+        el.backendUrlInput.value = prefs.backendUrl;
+        el.endpointInput.value = prefs.endpoint;
+        el.modelInput.value = prefs.model;
+        el.apiKeyInput.value = prefs.apiKey;
+      }
+
+      function updateNetworkStatus() {
+        const online = navigator.onLine;
+        el.netDot.className = "dot " + (online ? "" : "offline");
+        el.netLabel.textContent = online ? "Online" : "Offline";
+      }
+
+      async function updateBatteryStatus() {
+        if (backendConnected) return;
+        if (!navigator.getBattery) {
+          el.batteryPill.textContent = "Battery: Browser N/A";
+          return;
+        }
+        try {
+          const bat = await navigator.getBattery();
+          const render = () => {
+            if (backendConnected) return;
+            const pct = Math.round(bat.level * 100);
+            el.batteryPill.textContent = "Battery: " + pct + "%" + (bat.charging ? " (Charging)" : "");
+          };
+          render();
+          bat.addEventListener("levelchange", render);
+          bat.addEventListener("chargingchange", render);
+        } catch (_) {
+          el.batteryPill.textContent = "Battery: N/A";
+        }
+      }
+
+      async function checkBackendHealth(quiet) {
+        const base = normalizeBackendBase();
+        const timerCtrl = new AbortController();
+        const timerId = setTimeout(() => timerCtrl.abort(), 2000);
+        try {
+          const res = await fetch(base + "/api/health", {
+            method: "GET",
+            signal: timerCtrl.signal
+          });
+          clearTimeout(timerId);
+          if (!res.ok) throw new Error("HTTP " + res.status);
+          const data = await res.json();
+          backendConnected = true;
+          el.backendDot.className = "dot";
+          el.backendLabel.textContent = "Backend: Live (:" + (data.port || 8765) + ")";
+          el.netDot.className = "dot " + (data.isOnline ? "" : "offline");
+          el.netLabel.textContent = data.isOnline ? ("Online (" + (data.transport || "Net") + ")") : "Offline";
+          el.enginePill.textContent = "Engine: " + (data.accessibilityConnected ? "Android + A11y" : "Android Hybrid");
+          if (typeof data.batteryPercent === "number" && data.batteryPercent >= 0) {
+            el.batteryPill.textContent = "Battery: " + data.batteryPercent + "%" + (data.batteryCharging ? " (Charging)" : "");
+          }
+          if (!quiet) {
+            el.endpointStatus.textContent = "SARA Android Backend connected at " + base + " (" + (data.serviceState || "READY") + ", " + (data.requestsHandled || 0) + " requests handled).";
+          }
+          return true;
+        } catch (_) {
+          clearTimeout(timerId);
+          backendConnected = false;
+          el.backendDot.className = "dot offline";
+          el.backendLabel.textContent = "Backend: Standalone";
+          if (!quiet) {
+            el.endpointStatus.textContent = "Android HTTP backend (" + base + ") not reachable from browser right now. Using standalone browser utilities + Local AI server (" + prefs.endpoint + ").";
+          }
+          return false;
+        }
+      }
+
+      async function syncHistoryFromBackend() {
+        if (!backendConnected) return;
+        try {
+          const res = await fetch(normalizeBackendBase() + "/api/history", { method: "GET" });
+          if (!res.ok) return;
+          const payload = await res.json();
+          if (Array.isArray(payload.items) && payload.items.length > 0) {
+            messages = payload.items.map((item) => ({
+              role: item.role === "user" ? "user" : "sara",
+              text: String(item.text || ""),
+              meta: (item.agent || "SARA") + (item.runMode ? " • " + item.runMode : ""),
+              isError: !!item.isError,
+              ts: item.ts || Date.now()
+            }));
+            saveMessages();
+            renderChat();
+          }
+        } catch (_) {
+          // Keep locally cached chat messages when backend history isn't available.
+        }
+      }
+
+      function renderChat() {
+        el.chatLog.innerHTML = "";
+        if (messages.length === 0) {
+          addBubbleInternal({
+            role: "sara",
+            text: "Namaste! Main SARA hoon. Aap mic dabakar bol sakte hain ya command type karein.",
+            meta: backendConnected ? "SARA Android Backend" : "SARA Web Interface"
+          });
+          return;
+        }
+        messages.forEach(addBubbleInternal);
+        el.chatLog.scrollTop = el.chatLog.scrollHeight;
+      }
+
+      function addBubbleInternal(msg) {
+        const div = document.createElement("div");
+        div.className = "bubble " + msg.role + (msg.isError ? " error" : "");
+        div.textContent = msg.text;
+        if (msg.meta) {
+          const meta = document.createElement("div");
+          meta.className = "bubble-meta";
+          meta.textContent = msg.meta;
+          div.appendChild(meta);
+        }
+        el.chatLog.appendChild(div);
+      }
+
+      function pushMessage(role, text, meta, isError) {
+        const entry = { role, text, meta: meta || "", isError: !!isError, ts: Date.now() };
+        messages.push(entry);
+        saveMessages();
+        renderChat();
+      }
+
+      function speak(text) {
+        if (!prefs.speakAloud || !("speechSynthesis" in window)) return;
+        window.speechSynthesis.cancel();
+        const utter = new SpeechSynthesisUtterance(text);
+        utter.lang = prefs.lang === "hindi" ? "hi-IN" : prefs.lang === "hinglish" ? "en-IN" : "en-US";
+        utter.onstart = () => setOrbState("SPEAKING");
+        utter.onend = () => {
+          if (!isListening && !isBusy) setOrbState("STANDBY");
+        };
+        window.speechSynthesis.speak(utter);
+      }
+
+      function stopAll() {
+        if (abortController) {
+          abortController.abort();
+          abortController = null;
+        }
+        if (recognition && isListening) {
+          try { recognition.stop(); } catch (_) {}
+        }
+        if ("speechSynthesis" in window) {
+          window.speechSynthesis.cancel();
+        }
+        if (backendConnected) {
+          fetch(normalizeBackendBase() + "/api/stop", { method: "POST" }).catch(() => {});
+        }
+        isListening = false;
+        isBusy = false;
+        applyPreferences();
+        setOrbState("STOPPED");
+        setTaskProgress("Stopped by user", 0);
+      }
+
+      function toggleVoice() {
+        const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+        if (!SpeechRec) {
+          pushMessage("sara", "Is browser mein Web Speech Recognition supported nahi hai. Chrome/Edge use karein ya command type karein.", "Voice Check", true);
+          return;
+        }
+        if (isListening && recognition) {
+          recognition.stop();
+          return;
+        }
+        if ("speechSynthesis" in window) {
+          window.speechSynthesis.cancel();
+        }
+        recognition = new SpeechRec();
+        recognition.lang = prefs.lang === "hindi" ? "hi-IN" : prefs.lang === "hinglish" ? "en-IN" : "en-US";
+        recognition.interimResults = true;
+        recognition.maxAlternatives = 1;
+
+        recognition.onstart = () => {
+          isListening = true;
+          setOrbState("LISTENING");
+          setTaskProgress("Listening to microphone...", 35);
+          applyPreferences();
+        };
+
+        recognition.onresult = (event) => {
+          const transcript = Array.from(event.results).map(r => r[0].transcript).join("").trim();
+          el.commandInput.value = transcript;
+          if (event.results[event.results.length - 1].isFinal && transcript) {
+            runCommand(transcript);
+          }
+        };
+
+        recognition.onerror = (ev) => {
+          isListening = false;
+          applyPreferences();
+          setOrbState("STANDBY");
+          setTaskProgress("Voice error: " + ev.error, 0);
+        };
+
+        recognition.onend = () => {
+          isListening = false;
+          applyPreferences();
+          if (!isBusy) setOrbState("STANDBY");
+        };
+
+        recognition.start();
+      }
+
+      async function tryAndroidBackendCommand(cmd) {
+        const base = normalizeBackendBase();
+        abortController = new AbortController();
+        const res = await fetch(base + "/api/command", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: abortController.signal,
+          body: JSON.stringify({ command: cmd })
+        });
+        if (!res.ok) {
+          throw new Error("Backend HTTP " + res.status);
+        }
+        const data = await res.json();
+        backendConnected = true;
+        el.backendDot.className = "dot";
+        el.backendLabel.textContent = "Backend: Live";
+        return data;
+      }
+
+      async function tryLocalBrowserAction(cmd) {
+        const lower = cmd.toLowerCase();
+
+        if (lower.includes("battery")) {
+          if (navigator.getBattery) {
+            const bat = await navigator.getBattery();
+            const pct = Math.round(bat.level * 100);
+            return "Device battery " + pct + "% hai" + (bat.charging ? " aur charging chal rahi hai." : ".");
+          }
+          return "Browser mein Battery API uplabdh nahi hai.";
+        }
+
+        if (lower.includes("time") || lower.includes("samay") || lower.includes("date") || lower.includes("tarikh")) {
+          const now = new Date();
+          return "Abhi samay " + now.toLocaleTimeString() + " aur date " + now.toLocaleDateString() + " hai.";
+        }
+
+        if (lower.includes("health check") || lower.includes("endpoint health")) {
+          const ok = await testEndpoint();
+          return ok
+            ? "Endpoint " + prefs.endpoint + " active aur responsive hai."
+            : "Local AI endpoint (" + prefs.endpoint + ") abhi unreachable hai. Settings mein server URL check karein.";
+        }
+
+        if (lower.startsWith("search ") || lower.includes("google par") || lower.includes("web search")) {
+          const query = cmd
+            .replace(/^(hey\s+sara|sara)\s*/i, "")
+            .replace(/(google par|search karo|web search|search)/gi, " ")
+            .replace(/\s+/g, " ")
+            .trim();
+          if (query) {
+            window.open("https://www.google.com/search?q=" + encodeURIComponent(query), "_blank", "noopener");
+            return "Google par \"" + query + "\" open kar diya gaya hai.";
+          }
+        }
+
+        const calcMatch = cmd.match(/^[\d\s+\-*/().]+$/);
+        if (calcMatch && /[+\-*/]/.test(cmd)) {
+          const result = evaluateMathSafely(cmd);
+          if (result !== null) {
+            return cmd + " = " + result;
+          }
+        }
+
+        return null;
+      }
+
+      function evaluateMathSafely(expr) {
+        let idx = 0;
+        const src = expr.replace(/\s+/g, "");
+        function parseExpr() {
+          let val = parseTerm();
+          while (idx < src.length && (src[idx] === "+" || src[idx] === "-")) {
+            const op = src[idx++];
+            const rhs = parseTerm();
+            val = op === "+" ? val + rhs : val - rhs;
+          }
+          return val;
+        }
+        function parseTerm() {
+          let val = parseFactor();
+          while (idx < src.length && (src[idx] === "*" || src[idx] === "/")) {
+            const op = src[idx++];
+            const rhs = parseFactor();
+            if (op === "/") {
+              if (rhs === 0) throw new Error("Division by zero");
+              val /= rhs;
+            } else {
+              val *= rhs;
+            }
+          }
+          return val;
+        }
+        function parseFactor() {
+          if (src[idx] === "-") { idx++; return -parseFactor(); }
+          if (src[idx] === "+") { idx++; return parseFactor(); }
+          if (src[idx] === "(") {
+            idx++;
+            const val = parseExpr();
+            if (src[idx] !== ")") throw new Error("Unmatched bracket");
+            idx++;
+            return val;
+          }
+          const start = idx;
+          while (idx < src.length && /[\d.]/.test(src[idx])) idx++;
+          if (start === idx) throw new Error("Invalid number");
+          const num = Number(src.slice(start, idx));
+          if (!Number.isFinite(num)) throw new Error("Invalid number");
+          return num;
+        }
+        try {
+          const ans = parseExpr();
+          return idx === src.length && Number.isFinite(ans) ? Number(ans.toFixed(6)) : null;
+        } catch (_) {
+          return null;
+        }
+      }
+
+      async function queryConfiguredLlm(prompt) {
+        const base = (prefs.endpoint || "http://127.0.0.1:8080").replace(/\/+$/, "");
+        const url = base.endsWith("/v1/chat/completions") ? base : base + "/v1/chat/completions";
+        abortController = new AbortController();
+
+        const headers = { "Content-Type": "application/json" };
+        if (prefs.apiKey) {
+          headers["Authorization"] = "Bearer " + prefs.apiKey;
+        }
+
+        const res = await fetch(url, {
+          method: "POST",
+          headers,
+          signal: abortController.signal,
+          body: JSON.stringify({
+            model: prefs.model || "llama-3.2-3b-instruct",
+            messages: [
+              { role: "system", content: "You are SARA, a concise helpful AI assistant. Respond in " + prefs.lang + "." },
+              { role: "user", content: prompt }
+            ],
+            temperature: 0.6
+          })
+        });
+
+        if (!res.ok) {
+          throw new Error("HTTP " + res.status);
+        }
+        const data = await res.json();
+        const reply = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
+        if (!reply) {
+          throw new Error("Empty response from AI endpoint");
+        }
+        return reply.trim();
+      }
+
+      async function testEndpoint() {
+        const base = (prefs.endpoint || "http://127.0.0.1:8080").replace(/\/+$/, "");
+        try {
+          const res = await fetch(base + "/v1/models", { method: "GET" });
+          const ok = res.ok;
+          el.enginePill.textContent = ok ? "Engine: Local LLM Ready" : "Engine: HTTP " + res.status;
+          el.endpointStatus.textContent = ok
+            ? "Connected to Local AI server at " + base + " successfully."
+            : "Local AI server responded with HTTP " + res.status + ".";
+          return ok;
+        } catch (_) {
+          el.enginePill.textContent = backendConnected ? "Engine: Android Hybrid" : "Engine: Standalone";
+          el.endpointStatus.textContent = "Local AI endpoint unreachable (" + base + "). Browser utilities + Android Backend still operate normally.";
+          return false;
+        }
+      }
+
+      async function runCommand(raw) {
+        const text = raw.trim();
+        if (!text) return;
+
+        el.commandInput.value = "";
+        pushMessage("user", text, new Date().toLocaleTimeString());
+
+        isBusy = true;
+        setOrbState("THINKING");
+        setTaskProgress("Executing in SARA Backend...", 45);
+
+        try {
+          try {
+            const backendData = await tryAndroidBackendCommand(text);
+            if (backendData && backendData.reply) {
+              setTaskProgress("Completed via Android Backend", 100);
+              const meta = (backendData.agent || "SARA") + " • " + (backendData.runMode || "HYBRID");
+              pushMessage("sara", backendData.reply, meta, !!backendData.isError);
+              if (!backendData.isError) speak(backendData.reply);
+              checkBackendHealth(true);
+              return;
+            }
+          } catch (backendErr) {
+            if (backendErr && backendErr.name === "AbortError") throw backendErr;
+            backendConnected = false;
+            el.backendDot.className = "dot offline";
+            el.backendLabel.textContent = "Backend: Standalone";
+          }
+
+          setTaskProgress("Routing locally...", 55);
+          const localReply = await tryLocalBrowserAction(text);
+          if (localReply !== null) {
+            setTaskProgress("Completed locally", 100);
+            pushMessage("sara", localReply, "Local Browser Engine");
+            speak(localReply);
+            return;
+          }
+
+          setTaskProgress("Querying Local AI endpoint...", 75);
+          const aiReply = await queryConfiguredLlm(text);
+          setTaskProgress("Completed via AI server", 100);
+          pushMessage("sara", aiReply, prefs.model || "Hybrid LLM");
+          speak(aiReply);
+        } catch (err) {
+          if (err && err.name === "AbortError") return;
+          const msg = "Android Backend (" + normalizeBackendBase() + ") aur Local AI (" + prefs.endpoint + ") dono abhi connect nahi ho paye: " +
+            (err.message || "Network/CORS error") +
+            ". SARA app mein Background Voice/Server ON karein ya local tools (Battery, Time, Calculator, Web Search) use karein.";
+          setTaskProgress("Backend unavailable", 0);
+          pushMessage("sara", msg, "Connection Alert", true);
+        } finally {
+          isBusy = false;
+          abortController = null;
+          if (!isListening && el.stateLabel.textContent !== "SPEAKING" && el.stateLabel.textContent !== "STOPPED") {
+            setOrbState("STANDBY");
+          }
+        }
+      }
+
+      el.commandForm.addEventListener("submit", (e) => {
+        e.preventDefault();
+        runCommand(el.commandInput.value);
+      });
+
+      el.orbBtn.addEventListener("click", toggleVoice);
+      el.orbBtn.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          toggleVoice();
+        }
+      });
+      el.micBtn.addEventListener("click", toggleVoice);
+      el.stopBtn.addEventListener("click", stopAll);
+
+      el.langSelect.addEventListener("change", () => {
+        prefs.lang = el.langSelect.value;
+        savePrefs();
+        applyPreferences();
+      });
+
+      el.themeBtn.addEventListener("click", () => {
+        prefs.theme = prefs.theme === "dark" ? "light" : "dark";
+        savePrefs();
+        applyPreferences();
+      });
+
+      el.speakToggleBtn.addEventListener("click", () => {
+        prefs.speakAloud = !prefs.speakAloud;
+        if (!prefs.speakAloud && "speechSynthesis" in window) {
+          window.speechSynthesis.cancel();
+        }
+        savePrefs();
+        applyPreferences();
+      });
+
+      el.settingsBtn.addEventListener("click", () => {
+        el.settingsDrawer.classList.toggle("open");
+      });
+
+      [el.backendUrlInput, el.endpointInput, el.modelInput, el.apiKeyInput].forEach((input) => {
+        input.addEventListener("change", () => {
+          prefs.backendUrl = el.backendUrlInput.value.trim() || detectedOrigin;
+          prefs.endpoint = el.endpointInput.value.trim() || "http://127.0.0.1:8080";
+          prefs.model = el.modelInput.value.trim() || "llama-3.2-3b-instruct";
+          prefs.apiKey = el.apiKeyInput.value.trim();
+          savePrefs();
+        });
+      });
+
+      el.testBackendBtn.addEventListener("click", async () => {
+        const ok = await checkBackendHealth(false);
+        if (ok) await syncHistoryFromBackend();
+      });
+
+      el.testConnBtn.addEventListener("click", testEndpoint);
+
+      el.clearChatBtn.addEventListener("click", () => {
+        messages = [];
+        saveMessages();
+        renderChat();
+        setTaskProgress("Ready", 0);
+        const copy = uiStrings[prefs.lang] || uiStrings.hinglish;
+        pushMessage("sara", copy.cleared, "SARA");
+      });
+
+      document.querySelectorAll(".chip").forEach((chip) => {
+        chip.addEventListener("click", () => runCommand(chip.getAttribute("data-cmd")));
+      });
+
+      window.addEventListener("online", updateNetworkStatus);
+      window.addEventListener("offline", updateNetworkStatus);
+
+      applyPreferences();
+      updateNetworkStatus();
+      updateBatteryStatus();
+      renderChat();
+      setOrbState("STANDBY");
+
+      checkBackendHealth(true).then((ok) => {
+        if (ok) syncHistoryFromBackend();
+      });
+      setInterval(() => {
+        checkBackendHealth(true);
+      }, 12000);
+    })();
+  </script>
+</body>
+</html>

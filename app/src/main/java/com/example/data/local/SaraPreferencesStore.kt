@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.core.model.LanguageMode
@@ -35,6 +36,11 @@ data class SaraUserPreferences(
     val confirmBeforeSocialActions: Boolean = true,
     val confirmBeforePurchases: Boolean = true,
     val allowCloudScreenUpload: Boolean = false,
+    val localAiEndpoint: String = "http://127.0.0.1:8080",
+    val localAiModel: String = "llama-3.2-3b-instruct",
+    val localAiEnabled: Boolean = true,
+    val backgroundServerEnabled: Boolean = true,
+    val backgroundServerPort: Int = 8765,
 )
 
 class SaraPreferencesStore(context: Context) {
@@ -58,6 +64,11 @@ class SaraPreferencesStore(context: Context) {
         val CONFIRM_BEFORE_SOCIAL = booleanPreferencesKey("confirm_before_social")
         val CONFIRM_BEFORE_PURCHASES = booleanPreferencesKey("confirm_before_purchases")
         val ALLOW_CLOUD_SCREEN_UPLOAD = booleanPreferencesKey("allow_cloud_screen_upload")
+        val LOCAL_AI_ENDPOINT = stringPreferencesKey("local_ai_endpoint")
+        val LOCAL_AI_MODEL = stringPreferencesKey("local_ai_model")
+        val LOCAL_AI_ENABLED = booleanPreferencesKey("local_ai_enabled")
+        val BACKGROUND_SERVER_ENABLED = booleanPreferencesKey("background_server_enabled")
+        val BACKGROUND_SERVER_PORT = intPreferencesKey("background_server_port")
     }
 
     val preferencesFlow: Flow<SaraUserPreferences> = dataStore.data.map { prefs ->
@@ -82,6 +93,11 @@ class SaraPreferencesStore(context: Context) {
             confirmBeforeSocialActions = prefs[Keys.CONFIRM_BEFORE_SOCIAL] ?: true,
             confirmBeforePurchases = prefs[Keys.CONFIRM_BEFORE_PURCHASES] ?: true,
             allowCloudScreenUpload = prefs[Keys.ALLOW_CLOUD_SCREEN_UPLOAD] ?: false,
+            localAiEndpoint = prefs[Keys.LOCAL_AI_ENDPOINT] ?: "http://127.0.0.1:8080",
+            localAiModel = prefs[Keys.LOCAL_AI_MODEL] ?: "llama-3.2-3b-instruct",
+            localAiEnabled = prefs[Keys.LOCAL_AI_ENABLED] ?: true,
+            backgroundServerEnabled = prefs[Keys.BACKGROUND_SERVER_ENABLED] ?: true,
+            backgroundServerPort = (prefs[Keys.BACKGROUND_SERVER_PORT] ?: 8765).coerceIn(1024, 65535),
         )
     }
 
@@ -152,5 +168,27 @@ class SaraPreferencesStore(context: Context) {
 
     suspend fun updateAllowCloudScreenUpload(enabled: Boolean) {
         dataStore.edit { it[Keys.ALLOW_CLOUD_SCREEN_UPLOAD] = enabled }
+    }
+
+    suspend fun updateLocalAiConfig(
+        endpoint: String,
+        model: String,
+        enabled: Boolean,
+    ) {
+        dataStore.edit {
+            it[Keys.LOCAL_AI_ENDPOINT] = endpoint.trim().ifBlank { "http://127.0.0.1:8080" }
+            it[Keys.LOCAL_AI_MODEL] = model.trim().ifBlank { "llama-3.2-3b-instruct" }
+            it[Keys.LOCAL_AI_ENABLED] = enabled
+        }
+    }
+
+    suspend fun updateBackgroundServerConfig(
+        enabled: Boolean,
+        port: Int,
+    ) {
+        dataStore.edit {
+            it[Keys.BACKGROUND_SERVER_ENABLED] = enabled
+            it[Keys.BACKGROUND_SERVER_PORT] = port.coerceIn(1024, 65535)
+        }
     }
 }

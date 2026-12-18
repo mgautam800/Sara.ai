@@ -79,6 +79,7 @@
 
     .brand {
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
       gap: 10px;
     }
@@ -298,7 +299,7 @@
     }
 
     .chip {
-      min-height: 40px;
+      min-height: 44px;
       padding: 6px 12px;
       border-radius: 999px;
       border: 1px solid var(--border);
@@ -417,7 +418,7 @@
     }
 
     .field input {
-      min-height: 42px;
+      min-height: 44px;
       padding: 8px 10px;
       border-radius: 10px;
       border: 1px solid var(--border);
@@ -433,6 +434,7 @@
         <span class="brand-title">SARA AI</span>
         <div class="status-row">
           <span class="pill" id="netPill"><span class="dot" id="netDot"></span><span id="netLabel">Checking...</span></span>
+          <span class="pill" id="backendPill"><span class="dot offline" id="backendDot"></span><span id="backendLabel">Backend: Checking</span></span>
           <span class="pill" id="enginePill">Engine: Hybrid</span>
           <span class="pill" id="batteryPill">Battery: --</span>
         </div>
@@ -450,14 +452,21 @@
       </div>
     </header>
 
-    <section class="settings-drawer" id="settingsDrawer" aria-label="AI Endpoint Settings">
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
-        <strong>Hybrid AI &amp; Local llama.cpp Configuration</strong>
-        <button class="btn" id="testConnBtn" type="button">Test Endpoint</button>
+    <section class="settings-drawer" id="settingsDrawer" aria-label="AI &amp; Backend Settings">
+      <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;">
+        <strong>SARA Android Backend &amp; Local AI Configuration</strong>
+        <div style="display:flex;gap:8px;">
+          <button class="btn" id="testBackendBtn" type="button">Sync Android Backend</button>
+          <button class="btn" id="testConnBtn" type="button">Test Local AI</button>
+        </div>
       </div>
       <div class="field-grid">
         <label class="field">
-          Local / OpenAI-Compatible Endpoint
+          SARA Android Backend URL
+          <input id="backendUrlInput" type="url" placeholder="http://127.0.0.1:8765" />
+        </label>
+        <label class="field">
+          Local / OpenAI-Compatible AI Endpoint
           <input id="endpointInput" type="url" placeholder="http://127.0.0.1:8080" />
         </label>
         <label class="field">
@@ -470,7 +479,7 @@
         </label>
       </div>
       <small id="endpointStatus" style="color: var(--text-muted);">
-        Note: Full Android OS control (Accessibility taps, MediaProjection, Background Service) native Android APK mein chalti hai; browser UI local utilities aur configured OpenAI/llama.cpp HTTP server se connect hota hai.
+        SARA APK background HTTP backend (port 8765) active hone par sabhi Android automation commands, Room history, aur Hybrid AI seedha yahan se execute hote hain.
       </small>
     </section>
 
@@ -508,7 +517,7 @@
           <div class="quick-chips">
             <button class="chip" data-cmd="Battery kitni hai?">Battery Status</button>
             <button class="chip" data-cmd="Abhi time aur date kya hai?">Time &amp; Date</button>
-            <button class="chip" data-cmd="Google par Android latest features search karo">Web Search</button>
+            <button class="chip" data-cmd="YouTube kholo">Open YouTube</button>
             <button class="chip" data-cmd="Endpoint health check karo">Check AI Server</button>
           </div>
         </div>
@@ -532,8 +541,12 @@
 
   <script>
     (function () {
-      const STORAGE_PREFS = "sara_web_prefs_v1";
-      const STORAGE_CHAT = "sara_web_chat_v1";
+      const STORAGE_PREFS = "sara_web_prefs_v2";
+      const STORAGE_CHAT = "sara_web_chat_v2";
+
+      const detectedOrigin = (window.location && window.location.protocol && window.location.protocol.startsWith("http") && window.location.hostname)
+        ? window.location.origin
+        : "http://127.0.0.1:8765";
 
       const uiStrings = {
         hinglish: {
@@ -563,6 +576,7 @@
         lang: "hinglish",
         theme: "dark",
         speakAloud: true,
+        backendUrl: detectedOrigin,
         endpoint: "http://127.0.0.1:8080",
         model: "llama-3.2-3b-instruct",
         apiKey: ""
@@ -573,6 +587,7 @@
       let recognition = null;
       let isListening = false;
       let isBusy = false;
+      let backendConnected = false;
       let abortController = null;
 
       const el = {
@@ -586,13 +601,17 @@
         speakToggleBtn: document.getElementById("speakToggleBtn"),
         settingsBtn: document.getElementById("settingsBtn"),
         settingsDrawer: document.getElementById("settingsDrawer"),
+        backendUrlInput: document.getElementById("backendUrlInput"),
         endpointInput: document.getElementById("endpointInput"),
         modelInput: document.getElementById("modelInput"),
         apiKeyInput: document.getElementById("apiKeyInput"),
+        testBackendBtn: document.getElementById("testBackendBtn"),
         testConnBtn: document.getElementById("testConnBtn"),
         endpointStatus: document.getElementById("endpointStatus"),
         netDot: document.getElementById("netDot"),
         netLabel: document.getElementById("netLabel"),
+        backendDot: document.getElementById("backendDot"),
+        backendLabel: document.getElementById("backendLabel"),
         enginePill: document.getElementById("enginePill"),
         batteryPill: document.getElementById("batteryPill"),
         taskTitle: document.getElementById("taskTitle"),
@@ -629,6 +648,10 @@
         localStorage.setItem(STORAGE_CHAT, JSON.stringify(messages.slice(-50)));
       }
 
+      function normalizeBackendBase() {
+        return (prefs.backendUrl || detectedOrigin || "http://127.0.0.1:8765").replace(/\/+$/, "");
+      }
+
       function setOrbState(stateName) {
         el.orbBtn.className = "orb-wrap " + stateName.toLowerCase();
         el.stateLabel.textContent = stateName.toUpperCase();
@@ -648,6 +671,7 @@
         el.commandInput.placeholder = copy.placeholder;
         el.micBtn.textContent = isListening ? copy.micStop : copy.micStart;
         el.speakToggleBtn.textContent = "Voice TTS: " + (prefs.speakAloud ? "ON" : "OFF");
+        el.backendUrlInput.value = prefs.backendUrl;
         el.endpointInput.value = prefs.endpoint;
         el.modelInput.value = prefs.model;
         el.apiKeyInput.value = prefs.apiKey;
@@ -660,6 +684,7 @@
       }
 
       async function updateBatteryStatus() {
+        if (backendConnected) return;
         if (!navigator.getBattery) {
           el.batteryPill.textContent = "Battery: Browser N/A";
           return;
@@ -667,6 +692,7 @@
         try {
           const bat = await navigator.getBattery();
           const render = () => {
+            if (backendConnected) return;
             const pct = Math.round(bat.level * 100);
             el.batteryPill.textContent = "Battery: " + pct + "%" + (bat.charging ? " (Charging)" : "");
           };
@@ -678,13 +704,72 @@
         }
       }
 
+      async function checkBackendHealth(quiet) {
+        const base = normalizeBackendBase();
+        const timerCtrl = new AbortController();
+        const timerId = setTimeout(() => timerCtrl.abort(), 2000);
+        try {
+          const res = await fetch(base + "/api/health", {
+            method: "GET",
+            signal: timerCtrl.signal
+          });
+          clearTimeout(timerId);
+          if (!res.ok) throw new Error("HTTP " + res.status);
+          const data = await res.json();
+          backendConnected = true;
+          el.backendDot.className = "dot";
+          el.backendLabel.textContent = "Backend: Live (:" + (data.port || 8765) + ")";
+          el.netDot.className = "dot " + (data.isOnline ? "" : "offline");
+          el.netLabel.textContent = data.isOnline ? ("Online (" + (data.transport || "Net") + ")") : "Offline";
+          el.enginePill.textContent = "Engine: " + (data.accessibilityConnected ? "Android + A11y" : "Android Hybrid");
+          if (typeof data.batteryPercent === "number" && data.batteryPercent >= 0) {
+            el.batteryPill.textContent = "Battery: " + data.batteryPercent + "%" + (data.batteryCharging ? " (Charging)" : "");
+          }
+          if (!quiet) {
+            el.endpointStatus.textContent = "SARA Android Backend connected at " + base + " (" + (data.serviceState || "READY") + ", " + (data.requestsHandled || 0) + " requests handled).";
+          }
+          return true;
+        } catch (_) {
+          clearTimeout(timerId);
+          backendConnected = false;
+          el.backendDot.className = "dot offline";
+          el.backendLabel.textContent = "Backend: Standalone";
+          if (!quiet) {
+            el.endpointStatus.textContent = "Android HTTP backend (" + base + ") not reachable from browser right now. Using standalone browser utilities + Local AI server (" + prefs.endpoint + ").";
+          }
+          return false;
+        }
+      }
+
+      async function syncHistoryFromBackend() {
+        if (!backendConnected) return;
+        try {
+          const res = await fetch(normalizeBackendBase() + "/api/history", { method: "GET" });
+          if (!res.ok) return;
+          const payload = await res.json();
+          if (Array.isArray(payload.items) && payload.items.length > 0) {
+            messages = payload.items.map((item) => ({
+              role: item.role === "user" ? "user" : "sara",
+              text: String(item.text || ""),
+              meta: (item.agent || "SARA") + (item.runMode ? " • " + item.runMode : ""),
+              isError: !!item.isError,
+              ts: item.ts || Date.now()
+            }));
+            saveMessages();
+            renderChat();
+          }
+        } catch (_) {
+          // Keep locally cached chat messages when backend history isn't available.
+        }
+      }
+
       function renderChat() {
         el.chatLog.innerHTML = "";
         if (messages.length === 0) {
           addBubbleInternal({
             role: "sara",
             text: "Namaste! Main SARA hoon. Aap mic dabakar bol sakte hain ya command type karein.",
-            meta: "SARA Web Interface"
+            meta: backendConnected ? "SARA Android Backend" : "SARA Web Interface"
           });
           return;
         }
@@ -734,6 +819,9 @@
         }
         if ("speechSynthesis" in window) {
           window.speechSynthesis.cancel();
+        }
+        if (backendConnected) {
+          fetch(normalizeBackendBase() + "/api/stop", { method: "POST" }).catch(() => {});
         }
         isListening = false;
         isBusy = false;
@@ -789,6 +877,25 @@
         };
 
         recognition.start();
+      }
+
+      async function tryAndroidBackendCommand(cmd) {
+        const base = normalizeBackendBase();
+        abortController = new AbortController();
+        const res = await fetch(base + "/api/command", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: abortController.signal,
+          body: JSON.stringify({ command: cmd })
+        });
+        if (!res.ok) {
+          throw new Error("Backend HTTP " + res.status);
+        }
+        const data = await res.json();
+        backendConnected = true;
+        el.backendDot.className = "dot";
+        el.backendLabel.textContent = "Backend: Live";
+        return data;
       }
 
       async function tryLocalBrowserAction(cmd) {
@@ -929,14 +1036,14 @@
         try {
           const res = await fetch(base + "/v1/models", { method: "GET" });
           const ok = res.ok;
-          el.enginePill.textContent = ok ? "Engine: Connected" : "Engine: HTTP " + res.status;
+          el.enginePill.textContent = ok ? "Engine: Local LLM Ready" : "Engine: HTTP " + res.status;
           el.endpointStatus.textContent = ok
-            ? "Connected to " + base + " successfully."
-            : "Server responded with HTTP " + res.status + ".";
+            ? "Connected to Local AI server at " + base + " successfully."
+            : "Local AI server responded with HTTP " + res.status + ".";
           return ok;
-        } catch (err) {
-          el.enginePill.textContent = "Engine: Local Fallback";
-          el.endpointStatus.textContent = "Local endpoint unreachable (" + base + "). Browser utilities active; start llama.cpp or OpenAI-compatible server with CORS enabled for LLM chat.";
+        } catch (_) {
+          el.enginePill.textContent = backendConnected ? "Engine: Android Hybrid" : "Engine: Standalone";
+          el.endpointStatus.textContent = "Local AI endpoint unreachable (" + base + "). Browser utilities + Android Backend still operate normally.";
           return false;
         }
       }
@@ -950,9 +1057,27 @@
 
         isBusy = true;
         setOrbState("THINKING");
-        setTaskProgress("Routing command...", 45);
+        setTaskProgress("Executing in SARA Backend...", 45);
 
         try {
+          try {
+            const backendData = await tryAndroidBackendCommand(text);
+            if (backendData && backendData.reply) {
+              setTaskProgress("Completed via Android Backend", 100);
+              const meta = (backendData.agent || "SARA") + " • " + (backendData.runMode || "HYBRID");
+              pushMessage("sara", backendData.reply, meta, !!backendData.isError);
+              if (!backendData.isError) speak(backendData.reply);
+              checkBackendHealth(true);
+              return;
+            }
+          } catch (backendErr) {
+            if (backendErr && backendErr.name === "AbortError") throw backendErr;
+            backendConnected = false;
+            el.backendDot.className = "dot offline";
+            el.backendLabel.textContent = "Backend: Standalone";
+          }
+
+          setTaskProgress("Routing locally...", 55);
           const localReply = await tryLocalBrowserAction(text);
           if (localReply !== null) {
             setTaskProgress("Completed locally", 100);
@@ -961,16 +1086,17 @@
             return;
           }
 
-          setTaskProgress("Querying AI endpoint...", 75);
+          setTaskProgress("Querying Local AI endpoint...", 75);
           const aiReply = await queryConfiguredLlm(text);
           setTaskProgress("Completed via AI server", 100);
           pushMessage("sara", aiReply, prefs.model || "Hybrid LLM");
           speak(aiReply);
         } catch (err) {
           if (err && err.name === "AbortError") return;
-          const msg = "AI server (" + prefs.endpoint + ") se connect nahi ho paya: " + (err.message || "Network/CORS error") +
-            ". Local tools (Battery, Time, Web Search, Calculator) bina server ke bhi chalte hain; full Android automation ke liye native SARA APK use karein.";
-          setTaskProgress("Endpoint unavailable", 0);
+          const msg = "Android Backend (" + normalizeBackendBase() + ") aur Local AI (" + prefs.endpoint + ") dono abhi connect nahi ho paye: " +
+            (err.message || "Network/CORS error") +
+            ". SARA app mein Background Voice/Server ON karein ya local tools (Battery, Time, Calculator, Web Search) use karein.";
+          setTaskProgress("Backend unavailable", 0);
           pushMessage("sara", msg, "Connection Alert", true);
         } finally {
           isBusy = false;
@@ -1021,13 +1147,19 @@
         el.settingsDrawer.classList.toggle("open");
       });
 
-      [el.endpointInput, el.modelInput, el.apiKeyInput].forEach((input) => {
+      [el.backendUrlInput, el.endpointInput, el.modelInput, el.apiKeyInput].forEach((input) => {
         input.addEventListener("change", () => {
+          prefs.backendUrl = el.backendUrlInput.value.trim() || detectedOrigin;
           prefs.endpoint = el.endpointInput.value.trim() || "http://127.0.0.1:8080";
           prefs.model = el.modelInput.value.trim() || "llama-3.2-3b-instruct";
           prefs.apiKey = el.apiKeyInput.value.trim();
           savePrefs();
         });
+      });
+
+      el.testBackendBtn.addEventListener("click", async () => {
+        const ok = await checkBackendHealth(false);
+        if (ok) await syncHistoryFromBackend();
       });
 
       el.testConnBtn.addEventListener("click", testEndpoint);
@@ -1053,6 +1185,13 @@
       updateBatteryStatus();
       renderChat();
       setOrbState("STANDBY");
+
+      checkBackendHealth(true).then((ok) => {
+        if (ok) syncHistoryFromBackend();
+      });
+      setInterval(() => {
+        checkBackendHealth(true);
+      }, 12000);
     })();
   </script>
 </body>

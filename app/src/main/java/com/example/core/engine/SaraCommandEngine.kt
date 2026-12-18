@@ -29,6 +29,9 @@ sealed interface CommandProgress {
 class SaraCommandEngine(
     private val deviceExecutor: DeviceActionExecutor,
     private val onlineAiProvider: OnlineAiProvider,
+    private val localAiProvider: com.example.core.ai.LocalAiServerProvider? = null,
+    private val localEndpointProvider: suspend () -> String = { "http://127.0.0.1:8080" },
+    private val localModelProvider: suspend () -> String = { "llama-3.2-3b-instruct" },
 ) {
 
     fun executeCommand(
@@ -67,7 +70,7 @@ class SaraCommandEngine(
 
         val routedAgent = inferAgent(command)
 
-        // Step 2: If Online AI is active, stream real Gemini response
+        // Step 2: If Online AI is active, stream real Gemini response (with automatic local server fallback if configured)
         if (effectiveRunMode == EffectiveRunMode.ONLINE) {
             emit(
                 CommandProgress.Running(
@@ -99,34 +102,73 @@ class SaraCommandEngine(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                val localReply = tryLocalServer(command, languageMode) { chunk ->
+                    emit(CommandProgress.Running(routedAgent, EffectiveRunMode.OFFLINE, chunk))
+                }
+                if (!localReply.isNullOrBlank()) {
+                    emit(CommandProgress.Completed(routedAgent, EffectiveRunMode.OFFLINE, localReply, isError = false))
+                } else {
+                    emit(
+                        CommandProgress.Completed(
+                            agentId = routedAgent,
+                            runMode = EffectiveRunMode.ONLINE,
+                            finalText = "Online AI error: ${e.localizedMessage ?: "Unable to reach Gemini AI."}",
+                            isError = true,
+                        ),
+                    )
+                }
+            }
+        } else {
+            val localReply = tryLocalServer(command, languageMode) { chunk ->
+                emit(CommandProgress.Running(routedAgent, EffectiveRunMode.OFFLINE, chunk))
+            }
+            if (!localReply.isNullOrBlank()) {
+                emit(CommandProgress.Completed(routedAgent, EffectiveRunMode.OFFLINE, localReply, isError = false))
+            } else {
+                // Step 3: Offline Local guidance when network and local LLM server are unavailable
+                val offlineMessage = when (languageMode) {
+                    LanguageMode.HINDI ->
+                        "अभी ऑफ़लाइन मोड सक्रिय है। ऑफ़लाइन में आप ऐप खोल सकते हैं (जैसे \"WhatsApp kholo\"), टॉर्च ऑन/ऑफ़, बैटरी, वॉल्यूम, अलार्म या सेटिंग्स चला सकते हैं। AI सवालों के लिए इंटरनेट ऑन करें — SARA अपने-आप ऑनलाइन स्विच हो जाएगा।"
+                    LanguageMode.ENGLISH ->
+                        "Offline Local mode is active. Offline you can launch apps (e.g. \"Open WhatsApp\"), toggle torch, check battery, adjust volume, set alarms, or open settings. Connect to internet and SARA will auto-switch to Online AI."
+                    else ->
+                        "Abhi Offline mode active hai. Offline mein aap apps khol sakte hain (jaise \"WhatsApp kholo\"), Torch on/off, Battery, Volume, Alarm ya Settings chala sakte hain. Internet on hote hi SARA auto Online AI par switch ho jayega."
+                }
                 emit(
                     CommandProgress.Completed(
                         agentId = routedAgent,
-                        runMode = EffectiveRunMode.ONLINE,
-                        finalText = "Online AI error: ${e.localizedMessage ?: "Unable to reach Gemini AI."}",
-                        isError = true,
+                        runMode = EffectiveRunMode.OFFLINE,
+                        finalText = offlineMessage,
+                        isError = false,
                     ),
                 )
             }
-        } else {
-            // Step 3: Offline Local guidance when network is off and command isn't a device shortcut
-            val offlineMessage = when (languageMode) {
-                LanguageMode.HINDI ->
-                    "अभी ऑफ़लाइन मोड सक्रिय है। ऑफ़लाइन में आप ऐप खोल सकते हैं (जैसे \"WhatsApp kholo\"), टॉर्च ऑन/ऑफ़, बैटरी, वॉल्यूम, अलार्म या सेटिंग्स चला सकते हैं। AI सवालों के लिए इंटरनेट ऑन करें — SARA अपने-आप ऑनलाइन स्विच हो जाएगा।"
-                LanguageMode.ENGLISH ->
-                    "Offline Local mode is active. Offline you can launch apps (e.g. \"Open WhatsApp\"), toggle torch, check battery, adjust volume, set alarms, or open settings. Connect to internet and SARA will auto-switch to Online AI."
-                else ->
-                    "Abhi Offline mode active hai. Offline mein aap apps khol sakte hain (jaise \"WhatsApp kholo\"), Torch on/off, Battery, Volume, Alarm ya Settings chala sakte hain. Internet on hote hi SARA auto Online AI par switch ho jayega."
-            }
-            emit(
-                CommandProgress.Completed(
-                    agentId = routedAgent,
-                    runMode = EffectiveRunMode.OFFLINE,
-                    finalText = offlineMessage,
-                    isError = false,
-                ),
-            )
         }
+    }
+
+    private suspend fun tryLocalServer(
+        command: String,
+        languageMode: LanguageMode,
+        onChunk: suspend (String) -> Unit,
+    ): String? {
+        val provider = localAiProvider ?: return null
+        val endpoint = localEndpointProvider()
+        val health = runCatching { provider.checkHealth(endpoint) }.getOrNull() ?: return null
+        if (!health.reachable) return null
+        var latest = ""
+        return runCatching {
+            provider.streamChatCompletion(
+                endpoint = endpoint,
+                model = localModelProvider(),
+                systemPrompt = "",
+                userPrompt = command,
+                languageMode = languageMode,
+            ).collect { chunk ->
+                latest = chunk
+                onChunk(chunk)
+            }
+            latest.takeIf { it.isNotBlank() }
+        }.getOrNull()
     }
 
     private fun inferAgent(command: String): AgentId {

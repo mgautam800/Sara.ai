@@ -414,6 +414,11 @@ fun SaraApp(
                                 onChangeSpeechPitch = viewModel::setSpeechPitch,
                                 onToggleSpeakAloud = viewModel::setSpeakResponsesAloud,
                                 onBack = { navController.popBackStack() },
+                                onSaveLocalAiConfig = viewModel::saveLocalAiConfig,
+                                onTestLocalAiServer = viewModel::testLocalAiServer,
+                                onToggleBackgroundServer = { enabled ->
+                                    viewModel.setBackgroundServerConfig(enabled = enabled)
+                                },
                             )
                         }
 

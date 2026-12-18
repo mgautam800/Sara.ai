@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.util.Log
 import com.example.core.model.LanguageMode
+import com.example.data.local.SaraPreferencesStore
 import com.example.diagnostics.SaraErrorLogger
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
@@ -54,11 +55,20 @@ interface ConversationalAiStreamer {
         attachmentUri: String? = null,
         excludeMessageId: Long? = null,
     ): Flow<String>
+
+    fun streamLocalServerTurn(
+        userPrompt: String,
+        conversationId: Long?,
+        languageMode: LanguageMode,
+        excludeMessageId: Long? = null,
+    ): Flow<String>? = null
 }
 
 class AIResponseStreamer(
     context: Context,
     private val contextManager: ContextManager,
+    private val localAiProvider: LocalAiServerProvider? = null,
+    private val preferencesStore: SaraPreferencesStore? = null,
 ) : ConversationalAiStreamer {
 
     private val appContext = context.applicationContext
@@ -170,6 +180,34 @@ class AIResponseStreamer(
             if (attachedBitmap != null && !attachedBitmap.isRecycled) {
                 attachedBitmap.recycle()
             }
+        }
+    }
+
+    override fun streamLocalServerTurn(
+        userPrompt: String,
+        conversationId: Long?,
+        languageMode: LanguageMode,
+        excludeMessageId: Long?,
+    ): Flow<String>? {
+        val local = localAiProvider ?: return null
+        val store = preferencesStore ?: return null
+        return flow {
+            val prefs = store.getSnapshot()
+            if (!prefs.localAiEnabled) return@flow
+            val health = local.checkHealth(prefs.localAiEndpoint)
+            if (!health.reachable) return@flow
+            val ctx = contextManager.buildMultiTurnContext(
+                conversationId = conversationId,
+                languageMode = languageMode,
+                excludeLatestMessageId = excludeMessageId,
+            )
+            local.streamChatCompletion(
+                endpoint = prefs.localAiEndpoint,
+                model = prefs.localAiModel,
+                systemPrompt = ctx.systemPrompt,
+                userPrompt = userPrompt,
+                languageMode = languageMode,
+            ).collect { emit(it) }
         }
     }
 

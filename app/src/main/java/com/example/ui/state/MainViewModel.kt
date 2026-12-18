@@ -15,6 +15,8 @@ import com.example.capture.ScreenCaptureManager
 import com.example.capture.ScreenshotRepository
 import com.example.capture.ScreenshotWorkflowState
 import com.example.core.ai.FirebaseOnlineAiProvider
+import com.example.core.ai.LocalAiServerProvider
+import com.example.core.ai.LocalServerHealth
 import com.example.core.automation.AutomationTaskState
 import com.example.core.automation.SaraOverlayController
 import com.example.core.automation.SaraOverlayState
@@ -67,6 +69,8 @@ import com.example.diagnostics.SaraErrorLogger
 import com.example.diagnostics.SaraLogEntry
 import com.example.diagnostics.SaraSelfHealingEngine
 import com.example.diagnostics.SelfHealingReport
+import com.example.services.BackgroundHttpServerState
+import com.example.services.SaraBackgroundHttpServer
 import com.example.services.SaraServiceHealthMonitor
 import com.example.services.SaraServiceManager
 import com.example.services.ServiceActionResult
@@ -143,6 +147,14 @@ data class MainUiState(
     val speakingMessageId: Long? = null,
     val agents: List<AgentSpec> = SaraPhaseRegistry.agents,
     val quickCommands: List<QuickCommand> = SaraPhaseRegistry.quickCommands,
+    val localAiEndpoint: String = "http://127.0.0.1:8080",
+    val localAiModel: String = "llama-3.2-3b-instruct",
+    val localAiEnabled: Boolean = true,
+    val localAiHealth: LocalServerHealth? = null,
+    val isTestingLocalAi: Boolean = false,
+    val backgroundServerEnabled: Boolean = true,
+    val backgroundServerPort: Int = 8765,
+    val backgroundServerState: BackgroundHttpServerState = BackgroundHttpServerState(),
 )
 
 class MainViewModel(
@@ -169,6 +181,8 @@ class MainViewModel(
     private val skydiveAutomationEngine: SkydiveAutomationEngine? = null,
     private val overlayController: SaraOverlayController? = null,
     private val selfHealingEngine: SaraSelfHealingEngine? = null,
+    private val localAiServerProvider: LocalAiServerProvider? = null,
+    private val backgroundHttpServer: SaraBackgroundHttpServer? = null,
 ) : ViewModel() {
 
     private var activeCommandJob: Job? = null
@@ -377,9 +391,22 @@ class MainViewModel(
                             confirmBeforeSocialActions = prefs.confirmBeforeSocialActions,
                             confirmBeforePurchases = prefs.confirmBeforePurchases,
                             allowCloudScreenUpload = prefs.allowCloudScreenUpload,
+                            localAiEndpoint = prefs.localAiEndpoint,
+                            localAiModel = prefs.localAiModel,
+                            localAiEnabled = prefs.localAiEnabled,
+                            backgroundServerEnabled = prefs.backgroundServerEnabled,
+                            backgroundServerPort = prefs.backgroundServerPort,
                             effectiveRunMode = resolveEffectiveMode(prefs.operatingMode, state.networkStatus),
                         )
                     }
+                }
+            }
+        }
+
+        backgroundHttpServer?.let { server ->
+            viewModelScope.launch {
+                server.state.collect { serverState ->
+                    _uiState.update { it.copy(backgroundServerState = serverState) }
                 }
             }
         }
@@ -481,6 +508,10 @@ class MainViewModel(
                 _uiState.update { it.copy(activeConversationId = convId) }
             }
             screenshotRepository?.refreshFromMediaStore()
+            val prefs = preferencesStore?.getSnapshot()
+            if (prefs?.backgroundServerEnabled != false) {
+                backgroundHttpServer?.start(preferredPort = prefs?.backgroundServerPort ?: 8765)
+            }
         }
     }
 
@@ -1319,6 +1350,61 @@ class MainViewModel(
         viewModelScope.launch { preferencesStore?.updateUseMemoryInContext(enabled) }
     }
 
+    fun saveLocalAiConfig(endpoint: String, model: String, enabled: Boolean) {
+        val cleanEndpoint = endpoint.trim().ifBlank { "http://127.0.0.1:8080" }
+        val cleanModel = model.trim().ifBlank { "llama-3.2-3b-instruct" }
+        _uiState.update {
+            it.copy(
+                localAiEndpoint = cleanEndpoint,
+                localAiModel = cleanModel,
+                localAiEnabled = enabled,
+            )
+        }
+        viewModelScope.launch {
+            preferencesStore?.updateLocalAiConfig(cleanEndpoint, cleanModel, enabled)
+        }
+    }
+
+    fun testLocalAiServer() {
+        val provider = localAiServerProvider ?: return
+        val endpoint = _uiState.value.localAiEndpoint
+        viewModelScope.launch {
+            _uiState.update { it.copy(isTestingLocalAi = true) }
+            val health = provider.checkHealth(endpoint)
+            _uiState.update {
+                it.copy(
+                    isTestingLocalAi = false,
+                    localAiHealth = health,
+                    liveResponseText = health.detail,
+                    lastCommandError = !health.reachable,
+                )
+            }
+        }
+    }
+
+    fun setBackgroundServerConfig(enabled: Boolean, port: Int = _uiState.value.backgroundServerPort) {
+        val safePort = port.coerceIn(1024, 65535)
+        _uiState.update {
+            it.copy(
+                backgroundServerEnabled = enabled,
+                backgroundServerPort = safePort,
+            )
+        }
+        viewModelScope.launch {
+            preferencesStore?.updateBackgroundServerConfig(enabled, safePort)
+            if (enabled) {
+                backgroundHttpServer?.start(preferredPort = safePort)
+            } else {
+                backgroundHttpServer?.stop()
+            }
+        }
+    }
+
+    fun toggleBackgroundHttpServerNow() {
+        val running = backgroundHttpServer?.state?.value?.isRunning == true
+        setBackgroundServerConfig(enabled = !running, port = _uiState.value.backgroundServerPort)
+    }
+
     // Gemini Live Overlay, Continuous Hands-Free, Voice Profile & Google Search
     fun openGeminiLive(hasMicPermission: Boolean, requestMicPermission: () -> Unit) {
         if (_uiState.value.isEmergencyStopped) {
@@ -1692,8 +1778,15 @@ class MainViewModel(
                         telemetryProvider = container.telemetryProvider,
                         networkMonitor = container.networkMonitor,
                         commandEngine = SaraCommandEngine(
-                            container.deviceActionExecutor,
-                            FirebaseOnlineAiProvider(),
+                            deviceExecutor = container.deviceActionExecutor,
+                            onlineAiProvider = FirebaseOnlineAiProvider(),
+                            localAiProvider = container.localAiServerProvider,
+                            localEndpointProvider = {
+                                container.preferencesStore.getSnapshot().localAiEndpoint
+                            },
+                            localModelProvider = {
+                                container.preferencesStore.getSnapshot().localAiModel
+                            },
                         ),
                         intentRouter = container.intentRouter,
                         recognitionEngine = container.recognitionEngine,
@@ -1714,6 +1807,8 @@ class MainViewModel(
                         skydiveAutomationEngine = container.skydiveAutomationEngine,
                         overlayController = container.overlayController,
                         selfHealingEngine = container.selfHealingEngine,
+                        localAiServerProvider = container.localAiServerProvider,
+                        backgroundHttpServer = container.backgroundHttpServer,
                     ) as T
                 }
             }

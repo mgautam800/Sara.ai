@@ -73,10 +73,21 @@ class SaraRuntimeContainer private constructor(context: Context) {
     val actionRegistry: ActionRegistry by lazy { ActionRegistry(deviceActionExecutor, memoryRepository) }
     val taskExecutor: TaskExecutor by lazy { TaskExecutor(actionRegistry, executionHistory) }
 
+    val localAiServerProvider: com.example.core.ai.LocalAiServerProvider by lazy {
+        com.example.core.ai.LocalAiServerProvider()
+    }
+
     val contextManager: ContextManager by lazy {
         ContextManager(conversationRepository, memoryRepository, preferencesStore)
     }
-    val aiResponseStreamer: AIResponseStreamer by lazy { AIResponseStreamer(appContext, contextManager) }
+    val aiResponseStreamer: AIResponseStreamer by lazy {
+        AIResponseStreamer(
+            context = appContext,
+            contextManager = contextManager,
+            localAiProvider = localAiServerProvider,
+            preferencesStore = preferencesStore,
+        )
+    }
 
     val diagnostics: SaraDiagnostics by lazy {
         SaraDiagnostics(
@@ -90,6 +101,9 @@ class SaraRuntimeContainer private constructor(context: Context) {
             telemetryProvider = telemetryProvider,
             executionHistory = executionHistory,
             database = database,
+            localAiServerProvider = localAiServerProvider,
+            preferencesStore = preferencesStore,
+            backgroundServerStateProvider = { backgroundHttpServer.state.value },
         )
     }
 
@@ -138,6 +152,186 @@ class SaraRuntimeContainer private constructor(context: Context) {
             permissionChecker = permissionChecker,
             healthMonitor = serviceHealthMonitor,
         )
+    }
+
+    val backgroundHttpServer: com.example.services.SaraBackgroundHttpServer by lazy {
+        val moshi = com.squareup.moshi.Moshi.Builder().build()
+        val mapAdapter = moshi.adapter<Map<String, Any?>>(
+            com.squareup.moshi.Types.newParameterizedType(Map::class.java, String::class.java, Any::class.java),
+        )
+        com.example.services.SaraBackgroundHttpServer(
+            indexHtmlProvider = {
+                appContext.assets.open("index.html").bufferedReader().use { it.readText() }
+            },
+            healthJsonProvider = { serverState ->
+                val prefs = preferencesStore.getSnapshot()
+                val telemetry = telemetryProvider.readBatteryTelemetry()
+                val net = networkMonitor.networkStatus.value
+                val svc = serviceHealthMonitor.snapshot.value
+                mapAdapter.toJson(
+                    mapOf(
+                        "status" to "ok",
+                        "app" to "SARA AI",
+                        "serverRunning" to serverState.isRunning,
+                        "host" to serverState.host,
+                        "port" to serverState.port,
+                        "requestsHandled" to serverState.requestCount,
+                        "serviceState" to svc.serviceState.name,
+                        "accessibilityConnected" to com.example.services.SaraAccessibilityService.isConnected.value,
+                        "batteryPercent" to telemetry.batteryPercent,
+                        "batteryCharging" to telemetry.isCharging,
+                        "isOnline" to net.isOnline,
+                        "transport" to net.transportLabel,
+                        "localAiEndpoint" to prefs.localAiEndpoint,
+                        "localAiModel" to prefs.localAiModel,
+                        "localAiEnabled" to prefs.localAiEnabled,
+                    ),
+                )
+            },
+            historyJsonProvider = {
+                val convId = conversationRepository.getOrCreateActiveConversation()
+                val recent = conversationRepository.getRecentContextMessages(convId, limit = 20)
+                val items = recent.map { msg ->
+                    mapOf(
+                        "role" to if (msg.role == "USER") "user" else "sara",
+                        "text" to msg.text,
+                        "agent" to msg.agentId,
+                        "runMode" to msg.runMode,
+                        "isError" to msg.isError,
+                        "ts" to msg.timestamp,
+                    )
+                }
+                mapAdapter.toJson(mapOf("items" to items))
+            },
+            onExecuteCommand = { cmd -> executeBackendCommand(cmd, speakAloud = false) },
+            onEmergencyStop = {
+                skydiveAutomationEngine.cancel()
+                speechEngine.stop()
+            },
+        )
+    }
+
+    suspend fun executeBackendCommand(
+        command: String,
+        speakAloud: Boolean = false,
+    ): com.example.services.HttpCommandOutcome {
+        val prefs = preferencesStore.getSnapshot()
+        val telemetry = telemetryProvider.readBatteryTelemetry()
+        networkMonitor.refreshNow()
+        val network = networkMonitor.networkStatus.value
+        val convId = conversationRepository.getOrCreateActiveConversation()
+
+        val runMode = if (prefs.operatingMode.name == "OFFLINE") {
+            com.example.core.model.EffectiveRunMode.OFFLINE
+        } else if (network.isOnline) {
+            com.example.core.model.EffectiveRunMode.ONLINE
+        } else {
+            com.example.core.model.EffectiveRunMode.OFFLINE
+        }
+
+        val userMsgId = conversationRepository.appendMessage(
+            conversationId = convId,
+            role = com.example.data.local.MessageRole.USER,
+            text = command,
+            agentId = com.example.core.model.AgentId.PERSONAL_ASSISTANT,
+            runMode = runMode,
+            updateTitleFromPrompt = command,
+        )
+
+        val securityPrefs = com.example.core.automation.SecurityApprovalPreferences(
+            confirmBeforeMessages = prefs.confirmBeforeMessages,
+            confirmBeforeSocialActions = prefs.confirmBeforeSocialActions,
+            confirmBeforePurchases = prefs.confirmBeforePurchases,
+            allowCloudScreenUpload = prefs.allowCloudScreenUpload,
+        )
+        val skydivePlan = skydiveAutomationEngine.tryPlan(command, securityPrefs)
+
+        if (skydivePlan != null) {
+            val outcome = skydiveAutomationEngine.executePlan(
+                plan = skydivePlan,
+                effectiveRunMode = runMode,
+                languageMode = prefs.languageMode,
+                allowCloudScreenUpload = prefs.allowCloudScreenUpload,
+            )
+            conversationRepository.appendMessage(
+                conversationId = convId,
+                role = com.example.data.local.MessageRole.SARA,
+                text = outcome.message,
+                agentId = outcome.agentId,
+                runMode = runMode,
+                isError = outcome.isError,
+            )
+            if (speakAloud && !outcome.isError && prefs.speakResponsesAloud) {
+                speechEngine.speak(
+                    text = outcome.message,
+                    languageMode = prefs.languageMode,
+                    voiceGender = prefs.voiceGender,
+                    speed = prefs.speechSpeed,
+                    pitch = prefs.speechPitch,
+                )
+            }
+            return com.example.services.HttpCommandOutcome(
+                reply = outcome.message,
+                agent = agentTitle(outcome.agentId),
+                runMode = runMode.badge,
+                isError = outcome.isError,
+            )
+        }
+
+        var outcome = com.example.services.HttpCommandOutcome(
+            reply = "No response produced.",
+            agent = agentTitle(com.example.core.model.AgentId.PERSONAL_ASSISTANT),
+            runMode = runMode.badge,
+            isError = true,
+        )
+        intentRouter.routeAndExecute(
+            rawCommand = command,
+            conversationId = convId,
+            effectiveRunMode = runMode,
+            languageMode = prefs.languageMode,
+            telemetry = telemetry,
+            networkStatus = network,
+            excludeMessageId = userMsgId,
+        ).collect { event ->
+            if (event is com.example.core.engine.RoutedResponseEvent.Completed) {
+                val replyText = if (event.requiresScreenshotConsent) {
+                    com.example.services.SaraNotificationManager.showScreenshotConsentPromptNotification(appContext)
+                    "Background se screenshot capture ke liye screen par SARA notification tap karke MediaProjection consent allow karein."
+                } else {
+                    event.finalText
+                }
+                conversationRepository.appendMessage(
+                    conversationId = convId,
+                    role = com.example.data.local.MessageRole.SARA,
+                    text = replyText,
+                    agentId = event.agentId,
+                    runMode = event.runMode,
+                    isError = event.isError,
+                )
+                if (speakAloud && !event.isError && prefs.speakResponsesAloud) {
+                    speechEngine.speak(
+                        text = replyText,
+                        languageMode = prefs.languageMode,
+                        voiceGender = prefs.voiceGender,
+                        speed = prefs.speechSpeed,
+                        pitch = prefs.speechPitch,
+                    )
+                }
+                outcome = com.example.services.HttpCommandOutcome(
+                    reply = replyText,
+                    agent = agentTitle(event.agentId),
+                    runMode = event.runMode.badge,
+                    isError = event.isError,
+                )
+            }
+        }
+        return outcome
+    }
+
+    private fun agentTitle(agentId: com.example.core.model.AgentId): String {
+        return com.example.core.model.SaraPhaseRegistry.agents
+            .firstOrNull { it.id == agentId }?.title
+            ?: agentId.name
     }
 
     companion object {
