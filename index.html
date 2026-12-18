@@ -769,7 +769,17 @@
         }
       }
 
-      async function checkBackendHealth(quiet) {
+      function isServedFromLocalHttp() {
+        try {
+          return !!(window.location &&
+            window.location.protocol === "http:" &&
+            (window.location.hostname === "127.0.0.1" || window.location.hostname === "localhost"));
+        } catch (_) {
+          return false;
+        }
+      }
+
+      async function checkBackendHealth(quiet, manualProbe) {
         if (hasNativeBridge() && typeof window.SaraAndroidBridge.getHealthJson === "function") {
           try {
             const data = JSON.parse(window.SaraAndroidBridge.getHealthJson());
@@ -786,11 +796,22 @@
           } catch (_) {}
         }
 
-        const candidates = Array.from(new Set([
-          normalizeBackendBase(),
-          "http://127.0.0.1:8765",
-          "http://127.0.0.1:8766"
-        ]));
+        if (!manualProbe && !backendConnected && !isServedFromLocalHttp()) {
+          backendConnected = false;
+          firebaseStatusLabel = "";
+          el.backendDot.className = "dot";
+          el.backendLabel.textContent = "Inbuilt Hybrid Brain";
+          updateSyncPill();
+          return false;
+        }
+
+        const candidates = isServedFromLocalHttp() && !manualProbe
+          ? [window.location.origin]
+          : Array.from(new Set([
+              normalizeBackendBase(),
+              "http://127.0.0.1:8765",
+              "http://127.0.0.1:8766"
+            ]));
 
         for (const base of candidates) {
           const timerCtrl = new AbortController();
@@ -1171,6 +1192,9 @@
       }
 
       async function tryAndroidBackendCommand(cmd) {
+        if (!backendConnected && !isServedFromLocalHttp()) {
+          throw new Error("Inbuilt Hybrid mode active");
+        }
         if (!backendConnected && Date.now() < backendCooldownUntil) {
           throw new Error("Backend in fast-failover cooldown");
         }
@@ -1409,7 +1433,8 @@
       }
 
       async function queryOptionalLlmIfReachable(prompt) {
-        if (!localLlmReachable && Date.now() < llmCooldownUntil) return null;
+        if (!localLlmReachable) return null;
+        if (Date.now() < llmCooldownUntil) return null;
         const base = (prefs.endpoint || "http://127.0.0.1:8080").replace(/\/+$/, "");
         if (!base) return null;
         const url = base.endsWith("/v1/chat/completions") ? base : base + "/v1/chat/completions";
@@ -1685,7 +1710,7 @@
 
       el.testBackendBtn.addEventListener("click", async () => {
         unlockSpeechSynthesis();
-        const ok = await checkBackendHealth(false);
+        const ok = await checkBackendHealth(false, true);
         if (ok) {
           await syncHistoryFromBackend();
           await flushSyncQueue(false);
@@ -1728,11 +1753,13 @@
       renderChat();
       setOrbState("STANDBY");
 
-      checkBackendHealth(true).then((ok) => {
+      checkBackendHealth(true, false).then((ok) => {
         if (ok) syncHistoryFromBackend();
       });
       setInterval(() => {
-        checkBackendHealth(true);
+        if (hasNativeBridge() || backendConnected || isServedFromLocalHttp()) {
+          checkBackendHealth(true, false);
+        }
       }, 10000);
     })();
   </script>
