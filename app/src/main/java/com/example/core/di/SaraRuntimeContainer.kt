@@ -18,6 +18,9 @@ import com.example.core.engine.ActionRegistry
 import com.example.core.engine.CommandClassifier
 import com.example.core.engine.ExecutionHistory
 import com.example.core.engine.IntentRouter
+import com.example.core.engine.OfflineHybridBrain
+import com.example.core.engine.OfflineMemoryItem
+import com.example.core.engine.OfflineSyncQueue
 import com.example.core.engine.TaskExecutor
 import com.example.core.voice.ContinuousVoiceSession
 import com.example.core.voice.SaraAudioSessionManager
@@ -43,6 +46,9 @@ class SaraRuntimeContainer private constructor(context: Context) {
     val memoryRepository: MemoryRepository by lazy { MemoryRepository(database.memoryDao()) }
     val conversationRepository: ConversationRepository by lazy { ConversationRepository(database.conversationDao()) }
     val executionHistory: ExecutionHistory by lazy { ExecutionHistory(database.executionHistoryDao()) }
+    val cloudSyncRepository: com.example.cloud.SaraCloudSyncRepository by lazy {
+        com.example.cloud.SaraCloudSyncRepository(appContext)
+    }
 
     val telemetryProvider: AndroidDeviceTelemetryProvider by lazy { AndroidDeviceTelemetryProvider(appContext) }
     val networkMonitor: AndroidNetworkMonitor by lazy { AndroidNetworkMonitor(appContext) }
@@ -63,6 +69,26 @@ class SaraRuntimeContainer private constructor(context: Context) {
     }
     val screenCaptureManager: ScreenCaptureManager by lazy {
         ScreenCaptureManager(mediaProjectionManager, screenshotRepository)
+    }
+
+    val offlineVisionAnalyzer: com.example.vision.OfflineVisionAnalyzer by lazy {
+        com.example.vision.OfflineVisionAnalyzer()
+    }
+    val visionFrameBuffer: com.example.vision.VisionFrameBuffer by lazy {
+        com.example.vision.VisionFrameBuffer()
+    }
+    val cameraVisionManager: com.example.vision.CameraVisionManager by lazy {
+        com.example.vision.CameraVisionManager(
+            context = appContext,
+            frameBuffer = visionFrameBuffer,
+            offlineAnalyzer = offlineVisionAnalyzer,
+        )
+    }
+    val visionAiEngine: com.example.vision.VisionAiEngine by lazy {
+        com.example.vision.VisionAiEngine(
+            frameBuffer = visionFrameBuffer,
+            offlineAnalyzer = offlineVisionAnalyzer,
+        )
     }
 
     val deviceActionExecutor: AndroidDeviceActionExecutor by lazy { AndroidDeviceActionExecutor(appContext) }
@@ -104,6 +130,8 @@ class SaraRuntimeContainer private constructor(context: Context) {
             localAiServerProvider = localAiServerProvider,
             preferencesStore = preferencesStore,
             backgroundServerStateProvider = { backgroundHttpServer.state.value },
+            visionFrameBuffer = visionFrameBuffer,
+            cloudSyncRepository = cloudSyncRepository,
         )
     }
 
@@ -123,6 +151,9 @@ class SaraRuntimeContainer private constructor(context: Context) {
         )
     }
 
+    val offlineBrain: OfflineHybridBrain by lazy { OfflineHybridBrain() }
+    val offlineSyncQueue: OfflineSyncQueue by lazy { OfflineSyncQueue() }
+
     val intentRouter: IntentRouter by lazy {
         IntentRouter(
             classifier = commandClassifier,
@@ -132,6 +163,20 @@ class SaraRuntimeContainer private constructor(context: Context) {
             executionHistory = executionHistory,
             diagnostics = diagnostics,
             selfHealingEngine = selfHealingEngine,
+            offlineBrain = offlineBrain,
+            memoryLookupProvider = {
+                memoryRepository.getAllOnce().map {
+                    OfflineMemoryItem(
+                        title = it.title,
+                        content = it.content,
+                        category = it.category,
+                    )
+                }
+            },
+            offlineSyncQueue = offlineSyncQueue,
+            visionFrameBuffer = visionFrameBuffer,
+            cameraVisionManager = cameraVisionManager,
+            visionAiEngine = visionAiEngine,
         )
     }
 
@@ -185,6 +230,9 @@ class SaraRuntimeContainer private constructor(context: Context) {
                         "localAiEndpoint" to prefs.localAiEndpoint,
                         "localAiModel" to prefs.localAiModel,
                         "localAiEnabled" to prefs.localAiEnabled,
+                        "firebaseReady" to runCatching { com.google.firebase.FirebaseApp.getApps(appContext).isNotEmpty() }.getOrDefault(false),
+                        "firebaseUser" to runCatching { com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.email }.getOrNull(),
+                        "pendingOfflineSync" to offlineSyncQueue.size(),
                     ),
                 )
             },
@@ -208,7 +256,42 @@ class SaraRuntimeContainer private constructor(context: Context) {
                 skydiveAutomationEngine.cancel()
                 speechEngine.stop()
             },
+            syncJsonProvider = { serverState ->
+                val user = runCatching { com.google.firebase.auth.FirebaseAuth.getInstance().currentUser }.getOrNull()
+                mapAdapter.toJson(
+                    mapOf(
+                        "status" to if (serverState.isRunning) "active" else "standby",
+                        "online" to networkMonitor.networkStatus.value.isOnline,
+                        "pendingOfflineSync" to offlineSyncQueue.size(),
+                        "firebaseSignedIn" to (user != null),
+                        "firebaseEmail" to user?.email.orEmpty(),
+                    ),
+                )
+            },
+            onTriggerSync = {
+                val user = runCatching { com.google.firebase.auth.FirebaseAuth.getInstance().currentUser }.getOrNull()
+                var synced = 0
+                if (user != null) {
+                    val memories = runCatching { memoryRepository.getAllOnce() }.getOrDefault(emptyList())
+                    memories.take(25).forEach { mem ->
+                        if (cloudSyncRepository.upsertMemory(user.uid, mem).isSuccess) synced++
+                    }
+                }
+                mapAdapter.toJson(
+                    mapOf(
+                        "ok" to true,
+                        "syncedMemories" to synced,
+                        "pendingOfflineSync" to offlineSyncQueue.size(),
+                    ),
+                )
+            },
         )
+    }
+
+    suspend fun ensureBackgroundServerRunning(): Boolean {
+        val prefs = preferencesStore.getSnapshot()
+        if (!prefs.backgroundServerEnabled) return false
+        return backgroundHttpServer.start(preferredPort = prefs.backgroundServerPort)
     }
 
     suspend fun executeBackendCommand(
@@ -261,7 +344,7 @@ class SaraRuntimeContainer private constructor(context: Context) {
                 runMode = runMode,
                 isError = outcome.isError,
             )
-            if (speakAloud && !outcome.isError && prefs.speakResponsesAloud) {
+            if (speakAloud && prefs.speakResponsesAloud) {
                 speechEngine.speak(
                     text = outcome.message,
                     languageMode = prefs.languageMode,
@@ -308,7 +391,7 @@ class SaraRuntimeContainer private constructor(context: Context) {
                     runMode = event.runMode,
                     isError = event.isError,
                 )
-                if (speakAloud && !event.isError && prefs.speakResponsesAloud) {
+                if (speakAloud && prefs.speakResponsesAloud) {
                     speechEngine.speak(
                         text = replyText,
                         languageMode = prefs.languageMode,

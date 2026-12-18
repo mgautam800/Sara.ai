@@ -16,6 +16,7 @@ data class ExecutedActionResult(
     val requiresMemoryApprovalDraft: String? = null,
     val runDiagnosticsCheck: Boolean = false,
     val runSelfHealAndRepair: Boolean = false,
+    val cameraVisionSubAction: CameraVisionSubAction? = null,
 )
 
 class TaskExecutor(
@@ -35,6 +36,16 @@ class TaskExecutor(
                     agentId = AgentId.VISION,
                     message = "Screen capture permission request opening... Allow Android screen capture to save to Pictures/SARA.",
                     requiresScreenshotConsent = true,
+                )
+            }
+
+            CommandIntentType.CAMERA_VISION -> {
+                SaraErrorLogger.info(TAG, "Routed to SARA AI Camera Vision (${classified.cameraVisionSubAction}).")
+                ExecutedActionResult(
+                    handled = true,
+                    agentId = AgentId.VISION,
+                    message = classified.rawCommand,
+                    cameraVisionSubAction = classified.cameraVisionSubAction ?: CameraVisionSubAction.ASK_SCENE,
                 )
             }
 

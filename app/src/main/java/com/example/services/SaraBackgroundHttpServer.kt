@@ -47,6 +47,8 @@ class SaraBackgroundHttpServer(
     private val historyJsonProvider: suspend () -> String,
     private val onExecuteCommand: suspend (String) -> HttpCommandOutcome,
     private val onEmergencyStop: suspend () -> Unit,
+    private val syncJsonProvider: suspend (BackgroundHttpServerState) -> String = { "{\"status\":\"ready\"}" },
+    private val onTriggerSync: suspend () -> String = { "{\"ok\":true,\"synced\":0}" },
 ) {
     private val serverScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lifecycleLock = Any()
@@ -73,7 +75,7 @@ class SaraBackgroundHttpServer(
             val portsToTry = if (preferredPort == 0) {
                 listOf(0)
             } else {
-                listOf(preferredPort, preferredPort + 1, preferredPort + 2, preferredPort + 3)
+                (0..5).map { (preferredPort + it).coerceAtMost(65535) }
             }
 
             var opened: ServerSocket? = null
@@ -196,9 +198,23 @@ class SaraBackgroundHttpServer(
                     writeResponse(output, 200, "text/html; charset=utf-8", html)
                 }
 
-                method == "GET" && rawPath == "/api/health" -> {
+                method == "GET" && (rawPath == "/api/health" || rawPath == "/api/status") -> {
                     val json = runCatching { healthJsonProvider(_state.value) }.getOrElse { err ->
                         mapAdapter.toJson(mapOf("status" to "degraded", "error" to (err.localizedMessage ?: "error")))
+                    }
+                    writeResponse(output, 200, "application/json; charset=utf-8", json)
+                }
+
+                method == "GET" && rawPath == "/api/sync" -> {
+                    val json = runCatching { syncJsonProvider(_state.value) }.getOrElse { err ->
+                        mapAdapter.toJson(mapOf("status" to "offline", "error" to (err.localizedMessage ?: "error")))
+                    }
+                    writeResponse(output, 200, "application/json; charset=utf-8", json)
+                }
+
+                method == "POST" && rawPath == "/api/sync" -> {
+                    val json = runCatching { onTriggerSync() }.getOrElse { err ->
+                        mapAdapter.toJson(mapOf("ok" to false, "error" to (err.localizedMessage ?: "sync failed")))
                     }
                     writeResponse(output, 200, "application/json; charset=utf-8", json)
                 }

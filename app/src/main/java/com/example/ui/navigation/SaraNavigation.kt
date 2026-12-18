@@ -31,6 +31,8 @@ object SaraRoutes {
     const val BATTERY_OPTIMIZATION = "battery_optimization"
     const val SCREENSHOT_PERMISSION = "screenshot_permission"
     const val SCREENSHOT_VIEWER = "screenshot_viewer"
+    const val WEB_CONSOLE = "web_console"
+    const val VISION_CAMERA = "vision_camera"
 
     fun agentDetail(agentId: String): String = "agent_detail/$agentId"
 }

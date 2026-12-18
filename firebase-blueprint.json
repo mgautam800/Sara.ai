@@ -1,0 +1,49 @@
+{
+  "schema": "1.0",
+  "databaseId": "ai-studio-android-saraulti-2804558f-11d8-4736-9502-dff093a7db1b",
+  "entities": {
+    "UserProfile": {
+      "path": "users/{userId}",
+      "description": "Authenticated user profile and synced SARA preferences",
+      "fields": {
+        "uid": { "type": "string", "required": true },
+        "displayName": { "type": "string", "required": true, "maxLength": 120 },
+        "email": { "type": "string", "required": true, "maxLength": 200 },
+        "languageMode": { "type": "string", "required": true, "enum": ["AUTO", "HINDI", "HINGLISH", "ENGLISH"] },
+        "operatingMode": { "type": "string", "required": true, "enum": ["AUTO", "ONLINE", "OFFLINE"] },
+        "voiceGender": { "type": "string", "required": false, "enum": ["FEMALE", "MALE"] },
+        "speechSpeed": { "type": "number", "required": false },
+        "speechPitch": { "type": "number", "required": false },
+        "speakResponsesAloud": { "type": "boolean", "required": false },
+        "createdAt": { "type": "timestamp", "required": true, "immutable": true },
+        "updatedAt": { "type": "timestamp", "required": true }
+      }
+    },
+    "CloudMemory": {
+      "path": "users/{userId}/memories/{memoryId}",
+      "description": "User-approved SARA Personal Memory Vault items synced across devices",
+      "fields": {
+        "title": { "type": "string", "required": true, "maxLength": 160 },
+        "content": { "type": "string", "required": true, "maxLength": 4000 },
+        "category": { "type": "string", "required": true, "enum": ["PREFERENCE", "PERSONAL_FACT", "TASK", "NOTE", "BUSINESS", "SUMMARY"] },
+        "isUserApproved": { "type": "boolean", "required": true },
+        "localId": { "type": "number", "required": false },
+        "createdAt": { "type": "timestamp", "required": true, "immutable": true },
+        "updatedAt": { "type": "timestamp", "required": true }
+      }
+    },
+    "CloudConversation": {
+      "path": "users/{userId}/conversations/{conversationId}",
+      "description": "Synced SARA conversation summaries and latest assistant replies",
+      "fields": {
+        "title": { "type": "string", "required": true, "maxLength": 200 },
+        "lastMessage": { "type": "string", "required": true, "maxLength": 4000 },
+        "agentId": { "type": "string", "required": true, "maxLength": 64 },
+        "runMode": { "type": "string", "required": true, "enum": ["ONLINE", "OFFLINE", "HYBRID"] },
+        "localId": { "type": "number", "required": false },
+        "createdAt": { "type": "timestamp", "required": true, "immutable": true },
+        "updatedAt": { "type": "timestamp", "required": true }
+      }
+    }
+  }
+}

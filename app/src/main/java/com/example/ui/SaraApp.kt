@@ -49,6 +49,8 @@ import com.example.ui.screens.ScreenshotPermissionScreen
 import com.example.ui.screens.ScreenshotViewer
 import com.example.ui.screens.SplashScreen
 import com.example.ui.screens.TaskHistoryScreen
+import com.example.ui.screens.VisionCameraScreen
+import com.example.ui.screens.WebConsoleScreen
 import com.example.ui.state.MainUiState
 import com.example.ui.state.MainViewModel
 import com.example.ui.theme.SaraBlack
@@ -67,6 +69,12 @@ fun SaraApp(
         contract = ActivityResultContracts.RequestPermission(),
     ) { granted ->
         viewModel.onMicPermissionResult(granted)
+    }
+
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        viewModel.onCameraPermissionResult(granted)
     }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
@@ -136,6 +144,30 @@ fun SaraApp(
         Manifest.permission.RECORD_AUDIO,
     ) == PackageManager.PERMISSION_GRANTED
 
+    fun hasCameraPermission(): Boolean = ContextCompat.checkSelfPermission(
+        context,
+        Manifest.permission.CAMERA,
+    ) == PackageManager.PERMISSION_GRANTED
+
+    LaunchedEffect(uiState.needsCameraPermissionRequest) {
+        if (uiState.needsCameraPermissionRequest) {
+            viewModel.consumeCameraPermissionTrigger()
+            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+        }
+    }
+
+    LaunchedEffect(uiState.isVisionCameraOpen) {
+        if (uiState.isVisionCameraOpen) {
+            if (hasCameraPermission()) {
+                navController.navigate(SaraRoutes.VISION_CAMERA) {
+                    launchSingleTop = true
+                }
+            } else {
+                cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+            }
+        }
+    }
+
     LaunchedEffect(overlayVoiceTriggerCount) {
         if (overlayVoiceTriggerCount > 0) {
             viewModel.openGeminiLive(
@@ -145,6 +177,10 @@ fun SaraApp(
                 },
             )
         }
+    }
+
+    LaunchedEffect(Unit) {
+        viewModel.attemptAutoCloudSignIn(context)
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -243,6 +279,20 @@ fun SaraApp(
                                 onResumeLiveTask = viewModel::resumeLiveTask,
                                 onApproveTaskStep = viewModel::approvePendingTaskStep,
                                 onRejectTaskStep = viewModel::rejectPendingTaskStep,
+                                onOpenWebConsole = {
+                                    navController.navigate(SaraRoutes.WEB_CONSOLE) { launchSingleTop = true }
+                                },
+                                onSpeakLatestResponse = viewModel::speakLatestResponse,
+                                onOpenCameraVision = {
+                                    viewModel.openVisionCamera(
+                                        hasCameraPermission = hasCameraPermission(),
+                                        requestCameraPermission = {
+                                            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                                        },
+                                    )
+                                },
+                                onSyncNow = viewModel::syncNowToCloud,
+                                onSignInGoogle = { viewModel.signInWithGoogle(context) },
                             )
                         }
 
@@ -419,6 +469,67 @@ fun SaraApp(
                                 onToggleBackgroundServer = { enabled ->
                                     viewModel.setBackgroundServerConfig(enabled = enabled)
                                 },
+                                onOpenWebConsole = {
+                                    navController.navigate(SaraRoutes.WEB_CONSOLE) { launchSingleTop = true }
+                                },
+                                onSignInGoogle = { viewModel.signInWithGoogle(context) },
+                                onSignOutGoogle = { viewModel.signOutFromCloud(context) },
+                                onSyncNowToCloud = viewModel::syncNowToCloud,
+                                onRestartBackgroundServer = viewModel::restartBackgroundServer,
+                            )
+                        }
+
+                        composable(SaraRoutes.WEB_CONSOLE) {
+                            WebConsoleScreen(
+                                uiState = uiState,
+                                onBack = { navController.popBackStack() },
+                            )
+                        }
+
+                        composable(SaraRoutes.VISION_CAMERA) {
+                            VisionCameraScreen(
+                                uiState = uiState,
+                                onBindPreview = viewModel::bindLiveCameraPreview,
+                                onSwitchCamera = viewModel::switchVisionCamera,
+                                onToggleTorch = viewModel::toggleVisionTorch,
+                                onToggleBackgroundCamera = { enabled ->
+                                    viewModel.setBackgroundCameraActive(
+                                        enabled = enabled,
+                                        hasCameraPermission = hasCameraPermission(),
+                                        requestCameraPermission = {
+                                            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                                        },
+                                    )
+                                },
+                                onAskQuestion = { question ->
+                                    viewModel.askCameraQuestion(
+                                        question = question,
+                                        hasCameraPermission = hasCameraPermission(),
+                                        requestCameraPermission = {
+                                            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                                        },
+                                    )
+                                },
+                                onVoiceAsk = {
+                                    viewModel.onSaraStartVoiceAction(
+                                        hasMicPermission = hasMicPermission(),
+                                        requestMicPermission = {
+                                            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                        },
+                                    )
+                                },
+                                onSpeakAnswer = viewModel::speakLatestResponse,
+                                onStopAndClose = {
+                                    viewModel.closeVisionCamera(stopBackgroundToo = true)
+                                    navController.popBackStack()
+                                },
+                                onBack = {
+                                    viewModel.closeVisionCamera(stopBackgroundToo = false)
+                                    navController.popBackStack()
+                                },
+                                onPreviewDisposed = {
+                                    viewModel.closeVisionCamera(stopBackgroundToo = false)
+                                },
                             )
                         }
 
@@ -439,6 +550,9 @@ fun SaraApp(
                                     navController.navigate(SaraRoutes.BATTERY_OPTIMIZATION)
                                 },
                                 onBack = { navController.popBackStack() },
+                                onRequestCameraPermission = {
+                                    cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                                },
                             )
                         }
 

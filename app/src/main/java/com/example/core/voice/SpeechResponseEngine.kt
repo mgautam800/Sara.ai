@@ -1,6 +1,11 @@
 package com.example.core.voice
 
 import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
@@ -15,11 +20,17 @@ import java.util.Locale
 import java.util.UUID
 
 private const val TAG = "SpeechResponseEngine"
+private val DEVANAGARI_REGEX = Regex("[\\u0900-\\u097F]")
+private val MARKDOWN_CLEANUP_REGEX = Regex("[*`#_~]+")
+private val MULTI_SPACE_REGEX = Regex("\\s+")
 
 class SpeechResponseEngine(context: Context) {
 
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val audioManager: AudioManager? = runCatching {
+        appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    }.getOrNull()
 
     private val _isSpeaking = MutableStateFlow(false)
     val isSpeaking: StateFlow<Boolean> = _isSpeaking.asStateFlow()
@@ -41,6 +52,8 @@ class SpeechResponseEngine(context: Context) {
     @Volatile
     private var isReady = false
     @Volatile
+    private var isInitializing = false
+    @Volatile
     private var activeUtteranceId: String? = null
     @Volatile
     private var pendingOnComplete: (() -> Unit)? = null
@@ -48,6 +61,7 @@ class SpeechResponseEngine(context: Context) {
     private var isPendingSpeak: Boolean = false
     @Volatile
     private var queuedRequest: PendingSpeakRequest? = null
+    private var focusRequest: AudioFocusRequest? = null
 
     val isTtsActive: Boolean
         get() = isPendingSpeak || _isSpeaking.value
@@ -57,19 +71,31 @@ class SpeechResponseEngine(context: Context) {
     }
 
     private fun initTts() {
+        if (isInitializing) return
+        isInitializing = true
         runCatching {
             tts = TextToSpeech(appContext) { status ->
+                isInitializing = false
                 isReady = status == TextToSpeech.SUCCESS
                 if (isReady) {
+                    runCatching {
+                        tts?.setAudioAttributes(
+                            AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                                .build(),
+                        )
+                    }
                     tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                         override fun onStart(utteranceId: String?) {
                             _isSpeaking.value = true
                         }
 
                         override fun onDone(utteranceId: String?) {
-                            _isSpeaking.value = false
-                            _activeMessageId.value = null
                             if (utteranceId == activeUtteranceId) {
+                                _isSpeaking.value = false
+                                _activeMessageId.value = null
+                                abandonAudioFocus()
                                 val cb = pendingOnComplete
                                 pendingOnComplete = null
                                 activeUtteranceId = null
@@ -81,6 +107,19 @@ class SpeechResponseEngine(context: Context) {
                         override fun onError(utteranceId: String?) {
                             _isSpeaking.value = false
                             _activeMessageId.value = null
+                            abandonAudioFocus()
+                            if (utteranceId == activeUtteranceId) {
+                                val cb = pendingOnComplete
+                                pendingOnComplete = null
+                                activeUtteranceId = null
+                                cb?.let { mainHandler.post(it) }
+                            }
+                        }
+
+                        override fun onError(utteranceId: String?, errorCode: Int) {
+                            _isSpeaking.value = false
+                            _activeMessageId.value = null
+                            abandonAudioFocus()
                             if (utteranceId == activeUtteranceId) {
                                 val cb = pendingOnComplete
                                 pendingOnComplete = null
@@ -110,6 +149,7 @@ class SpeechResponseEngine(context: Context) {
                 }
             }
         }.onFailure {
+            isInitializing = false
             val dropped = queuedRequest
             queuedRequest = null
             isPendingSpeak = false
@@ -127,14 +167,15 @@ class SpeechResponseEngine(context: Context) {
         messageId: Long? = null,
         onComplete: (() -> Unit)? = null,
     ) {
-        if (text.isBlank()) {
+        val clean = sanitizeForSpeech(text)
+        if (clean.isBlank()) {
             onComplete?.invoke()
             return
         }
-        if (!isReady) {
+        if (!isReady || tts == null) {
             isPendingSpeak = true
             queuedRequest = PendingSpeakRequest(
-                text = text,
+                text = clean,
                 languageMode = languageMode,
                 voiceGender = voiceGender,
                 speed = speed,
@@ -142,6 +183,9 @@ class SpeechResponseEngine(context: Context) {
                 messageId = messageId,
                 onComplete = onComplete,
             )
+            if (tts == null && !isInitializing) {
+                initTts()
+            }
             return
         }
 
@@ -153,24 +197,17 @@ class SpeechResponseEngine(context: Context) {
                 return@post
             }
 
-            val locale = when (languageMode) {
-                LanguageMode.HINDI, LanguageMode.HINGLISH, LanguageMode.AUTO -> Locale.forLanguageTag("hi-IN")
-                LanguageMode.ENGLISH -> Locale.forLanguageTag("en-IN")
-            }
-
-            val activeLocale = if (engine.isLanguageAvailable(locale) >= TextToSpeech.LANG_AVAILABLE) {
-                locale
-            } else {
-                Locale.US
-            }
+            requestAudioFocus()
+            val activeLocale = resolveBestLocale(engine, clean, languageMode)
             @Suppress("DEPRECATION")
-            engine.language = activeLocale
+            runCatching { engine.language = activeLocale }
 
-            // Pick natural female or male voice if installed on the device
             runCatching {
                 val matchingVoices = engine.voices?.filter {
-                    it.locale.language == activeLocale.language
-                }.orEmpty()
+                    it.locale.language == activeLocale.language && !it.isNetworkConnectionRequired
+                }.orEmpty().ifEmpty {
+                    engine.voices?.filter { it.locale.language == activeLocale.language }.orEmpty()
+                }
                 val preferred = when (voiceGender) {
                     VoiceGender.FEMALE -> matchingVoices.firstOrNull {
                         it.name.contains("female", ignoreCase = true) ||
@@ -197,17 +234,26 @@ class SpeechResponseEngine(context: Context) {
             engine.setPitch(tunedPitch)
 
             _activeMessageId.value = messageId
-            val clean = text
-                .replace("**", "")
-                .replace("`", "")
-                .replace("#", "")
-                .take(900)
-
-            val utteranceId = UUID.randomUUID().toString()
-            activeUtteranceId = utteranceId
+            val chunks = splitIntoSpeechChunks(clean)
+            val finalUtteranceId = UUID.randomUUID().toString()
+            activeUtteranceId = finalUtteranceId
             pendingOnComplete = onComplete
 
-            val speakStatus = engine.speak(clean, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+            val params = Bundle().apply {
+                putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_MUSIC)
+                putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f)
+            }
+
+            var speakStatus = TextToSpeech.ERROR
+            chunks.forEachIndexed { index, chunk ->
+                val queueMode = if (index == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
+                val uttId = if (index == chunks.lastIndex) finalUtteranceId else "${finalUtteranceId}_$index"
+                val status = engine.speak(chunk, queueMode, params, uttId)
+                if (index == 0) {
+                    speakStatus = status
+                }
+            }
+
             isPendingSpeak = false
             if (speakStatus == TextToSpeech.SUCCESS) {
                 _isSpeaking.value = true
@@ -215,6 +261,7 @@ class SpeechResponseEngine(context: Context) {
                 _isSpeaking.value = false
                 _activeMessageId.value = null
                 activeUtteranceId = null
+                abandonAudioFocus()
                 val cb = pendingOnComplete
                 pendingOnComplete = null
                 cb?.invoke()
@@ -229,6 +276,7 @@ class SpeechResponseEngine(context: Context) {
             pendingOnComplete = null
             activeUtteranceId = null
             runCatching { tts?.stop() }
+            abandonAudioFocus()
             _isSpeaking.value = false
             _activeMessageId.value = null
         }
@@ -242,9 +290,128 @@ class SpeechResponseEngine(context: Context) {
                 tts?.stop()
                 tts?.shutdown()
             }
+            abandonAudioFocus()
             tts = null
+            isReady = false
             _isSpeaking.value = false
             _activeMessageId.value = null
+        }
+    }
+
+    private fun resolveBestLocale(
+        engine: TextToSpeech,
+        text: String,
+        languageMode: LanguageMode,
+    ): Locale {
+        val hasDevanagari = DEVANAGARI_REGEX.containsMatchIn(text)
+        val candidates = when {
+            hasDevanagari || languageMode == LanguageMode.HINDI -> listOf(
+                Locale.forLanguageTag("hi-IN"),
+                Locale("hi"),
+                Locale.forLanguageTag("en-IN"),
+                Locale.US,
+                Locale.getDefault(),
+            )
+            languageMode == LanguageMode.HINGLISH || languageMode == LanguageMode.AUTO -> listOf(
+                Locale.forLanguageTag("en-IN"),
+                Locale.forLanguageTag("hi-IN"),
+                Locale.US,
+                Locale.getDefault(),
+            )
+            else -> listOf(
+                Locale.forLanguageTag("en-IN"),
+                Locale.US,
+                Locale.UK,
+                Locale.getDefault(),
+            )
+        }
+        return candidates.firstOrNull { candidate ->
+            val availability = runCatching { engine.isLanguageAvailable(candidate) }
+                .getOrDefault(TextToSpeech.LANG_NOT_SUPPORTED)
+            availability >= TextToSpeech.LANG_AVAILABLE
+        } ?: Locale.getDefault()
+    }
+
+    private fun requestAudioFocus() {
+        val am = audioManager ?: return
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val attrs = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+                val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                    .setAudioAttributes(attrs)
+                    .setAcceptsDelayedFocusGain(false)
+                    .setOnAudioFocusChangeListener { }
+                    .build()
+                focusRequest = req
+                am.requestAudioFocus(req)
+            } else {
+                @Suppress("DEPRECATION")
+                am.requestAudioFocus(
+                    null,
+                    AudioManager.STREAM_MUSIC,
+                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK,
+                )
+            }
+        }
+    }
+
+    private fun abandonAudioFocus() {
+        val am = audioManager ?: return
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                focusRequest?.let { am.abandonAudioFocusRequest(it) }
+                focusRequest = null
+            } else {
+                @Suppress("DEPRECATION")
+                am.abandonAudioFocus(null)
+            }
+        }
+    }
+
+    companion object {
+        internal fun sanitizeForSpeech(text: String): String {
+            return text
+                .replace("http://", "")
+                .replace("https://", "")
+                .replace(MARKDOWN_CLEANUP_REGEX, " ")
+                .replace("•", ", ")
+                .replace("\n", ". ")
+                .replace(MULTI_SPACE_REGEX, " ")
+                .trim()
+                .take(1200)
+        }
+
+        internal fun splitIntoSpeechChunks(clean: String, maxChunkChars: Int = 340): List<String> {
+            if (clean.length <= maxChunkChars) return listOf(clean)
+            val result = mutableListOf<String>()
+            val sentences = clean.split(Regex("(?<=[.!?।])\\s+"))
+            val buffer = StringBuilder()
+            for (sentence in sentences) {
+                val trimmed = sentence.trim()
+                if (trimmed.isEmpty()) continue
+                if (buffer.isNotEmpty() && buffer.length + trimmed.length + 1 > maxChunkChars) {
+                    result += buffer.toString().trim()
+                    buffer.clear()
+                }
+                if (trimmed.length > maxChunkChars) {
+                    var start = 0
+                    while (start < trimmed.length) {
+                        val end = (start + maxChunkChars).coerceAtMost(trimmed.length)
+                        result += trimmed.substring(start, end).trim()
+                        start = end
+                    }
+                } else {
+                    if (buffer.isNotEmpty()) buffer.append(' ')
+                    buffer.append(trimmed)
+                }
+            }
+            if (buffer.isNotEmpty()) {
+                result += buffer.toString().trim()
+            }
+            return result.ifEmpty { listOf(clean.take(maxChunkChars)) }
         }
     }
 }

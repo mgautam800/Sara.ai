@@ -14,6 +14,12 @@ import com.example.capture.CapturedScreenshot
 import com.example.capture.ScreenCaptureManager
 import com.example.capture.ScreenshotRepository
 import com.example.capture.ScreenshotWorkflowState
+import com.example.cloud.CloudSyncState
+import com.example.cloud.CloudUserSummary
+import com.example.cloud.GoogleAuthHelper
+import com.example.cloud.GoogleAuthHelper.toSummary
+import com.example.cloud.SaraCloudSyncRepository
+import com.example.core.ai.AIResponseStreamer
 import com.example.core.ai.FirebaseOnlineAiProvider
 import com.example.core.ai.LocalAiServerProvider
 import com.example.core.ai.LocalServerHealth
@@ -31,9 +37,11 @@ import com.example.core.device.DeviceVoiceCapabilities
 import com.example.core.device.NetworkMonitor
 import com.example.core.device.NetworkStatus
 import com.example.core.di.SaraRuntimeContainer
+import com.example.core.engine.CameraVisionSubAction
 import com.example.core.engine.CommandProgress
 import com.example.core.engine.ExecutionHistory
 import com.example.core.engine.IntentRouter
+import com.example.core.engine.OfflineSyncQueue
 import com.example.core.engine.RoutedResponseEvent
 import com.example.core.engine.SaraCommandEngine
 import com.example.core.model.AgentId
@@ -76,6 +84,12 @@ import com.example.services.SaraServiceManager
 import com.example.services.ServiceActionResult
 import com.example.services.ServiceHealthSnapshot
 import com.example.ui.components.UiChatMessage
+import com.example.vision.CameraVisionManager
+import com.example.vision.OfflineVisionSnapshot
+import com.example.vision.SaraCameraService
+import com.example.vision.VisionAiEngine
+import com.example.vision.VisionAnalysisEvent
+import com.example.vision.VisionFrameBuffer
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -155,6 +169,25 @@ data class MainUiState(
     val backgroundServerEnabled: Boolean = true,
     val backgroundServerPort: Int = 8765,
     val backgroundServerState: BackgroundHttpServerState = BackgroundHttpServerState(),
+    val pendingOfflineSyncCount: Int = 0,
+    val isVisionCameraOpen: Boolean = false,
+    val isCameraActive: Boolean = false,
+    val isBackgroundCameraActive: Boolean = false,
+    val isFrontCamera: Boolean = false,
+    val isTorchEnabled: Boolean = false,
+    val visionTelemetrySummary: String = "Camera standby",
+    val visionSnapshot: OfflineVisionSnapshot? = null,
+    val visionCameraError: String? = null,
+    val needsCameraPermissionRequest: Boolean = false,
+    val visionStreamingText: String = "",
+    val visionAnswerText: String = "",
+    val isAnalyzingVision: Boolean = false,
+    val visionConversationTurns: List<Pair<String, String>> = emptyList(),
+    val cloudUser: CloudUserSummary? = null,
+    val cloudSyncState: CloudSyncState = CloudSyncState.SignedOut,
+    val isSigningInWithGoogle: Boolean = false,
+    val cloudAuthError: String? = null,
+    val lastResponseLatencyMs: Long = 0L,
 )
 
 class MainViewModel(
@@ -183,9 +216,21 @@ class MainViewModel(
     private val selfHealingEngine: SaraSelfHealingEngine? = null,
     private val localAiServerProvider: LocalAiServerProvider? = null,
     private val backgroundHttpServer: SaraBackgroundHttpServer? = null,
+    private val offlineSyncQueue: OfflineSyncQueue? = null,
+    private val aiResponseStreamer: AIResponseStreamer? = null,
+    private val visionFrameBuffer: VisionFrameBuffer? = null,
+    private val cameraVisionManager: CameraVisionManager? = null,
+    private val visionAiEngine: VisionAiEngine? = null,
+    private val cloudSyncRepository: SaraCloudSyncRepository? = null,
 ) : ViewModel() {
 
     private var activeCommandJob: Job? = null
+    private var activeVisionJob: Job? = null
+    private var cloudSyncObserveJob: Job? = null
+    private val activeCloudUid = MutableStateFlow<String?>(null)
+    private var pendingCameraActionCommand: String? = null
+    private var pendingCameraOpenAfterPermission: Boolean? = null
+    private var pendingBackgroundCameraAfterPermission: Boolean = false
     private val activeConvIdFlow = MutableStateFlow<Long?>(null)
     private val memoryQueryFlow = MutableStateFlow("")
     private val messageSearchQueries = MutableStateFlow<Map<Long, String>>(emptyMap())
@@ -214,12 +259,63 @@ class MainViewModel(
     @Suppress("OPT_IN_USAGE")
     private fun observeCoreFlows() {
         viewModelScope.launch {
+            var wasOnline = networkMonitor.networkStatus.value.isOnline
             networkMonitor.networkStatus.collect { net ->
                 _uiState.update { state ->
                     state.copy(
                         networkStatus = net,
                         effectiveRunMode = resolveEffectiveMode(state.operatingMode, net),
                     )
+                }
+                if (!wasOnline && net.isOnline) {
+                    syncOfflineQueueIfOnline()
+                }
+                wasOnline = net.isOnline
+            }
+        }
+
+        offlineSyncQueue?.let { queue ->
+            viewModelScope.launch {
+                queue.pendingItems.collect { items ->
+                    _uiState.update { it.copy(pendingOfflineSyncCount = items.size) }
+                }
+            }
+        }
+
+        visionFrameBuffer?.let { buffer ->
+            viewModelScope.launch {
+                buffer.isCameraActive.collect { active ->
+                    _uiState.update { it.copy(isCameraActive = active) }
+                }
+            }
+            viewModelScope.launch {
+                buffer.isBackgroundCameraActive.collect { bg ->
+                    _uiState.update { it.copy(isBackgroundCameraActive = bg) }
+                }
+            }
+            viewModelScope.launch {
+                buffer.isFrontCamera.collect { front ->
+                    _uiState.update { it.copy(isFrontCamera = front) }
+                }
+            }
+            viewModelScope.launch {
+                buffer.isTorchEnabled.collect { torch ->
+                    _uiState.update { it.copy(isTorchEnabled = torch) }
+                }
+            }
+            viewModelScope.launch {
+                buffer.latestSnapshot.collect { snap ->
+                    _uiState.update {
+                        it.copy(
+                            visionSnapshot = snap,
+                            visionTelemetrySummary = snap?.shortTelemetryLine() ?: "Camera standby",
+                        )
+                    }
+                }
+            }
+            viewModelScope.launch {
+                buffer.cameraError.collect { err ->
+                    _uiState.update { it.copy(visionCameraError = err) }
                 }
             }
         }
@@ -498,6 +594,78 @@ class MainViewModel(
                 }
             }
         }
+
+        cloudSyncRepository?.let { cloudRepo ->
+            viewModelScope.launch {
+                runCatching { GoogleAuthHelper.authStateFlow() }.getOrNull()?.collect { user ->
+                    activeCloudUid.value = user?.uid
+                    if (user == null) {
+                        cloudSyncObserveJob?.cancel()
+                        _uiState.update {
+                            it.copy(
+                                cloudUser = null,
+                                cloudSyncState = CloudSyncState.SignedOut,
+                            )
+                        }
+                    } else {
+                        val summary = user.toSummary()
+                        _uiState.update {
+                            it.copy(
+                                cloudUser = summary,
+                                cloudAuthError = null,
+                                cloudSyncState = CloudSyncState.Syncing,
+                            )
+                        }
+                        launch {
+                            val prefs = preferencesStore?.getSnapshot() ?: com.example.data.local.SaraUserPreferences()
+                            cloudRepo.syncUserProfile(
+                                uid = user.uid,
+                                displayName = summary.displayName,
+                                email = summary.email,
+                                prefs = prefs,
+                            )
+                            val localMems = runCatching { memoryRepository?.getAllOnce().orEmpty() }.getOrDefault(emptyList())
+                            localMems.take(25).forEach { mem ->
+                                cloudRepo.upsertMemory(user.uid, mem)
+                            }
+                        }
+                    }
+                }
+            }
+
+            cloudSyncObserveJob = viewModelScope.launch {
+                activeCloudUid.flatMapLatest { uid ->
+                    if (uid.isNullOrBlank()) {
+                        flowOf(emptyList<com.example.cloud.CloudMemoryDoc>() to emptyList<com.example.cloud.CloudConversationDoc>())
+                    } else {
+                        combine(
+                            cloudRepo.observeUserMemories(uid),
+                            cloudRepo.observeUserConversations(uid),
+                        ) { mems, convs -> mems to convs }
+                    }
+                }.collect { (cloudMems, cloudConvs) ->
+                    val uid = activeCloudUid.value
+                    if (uid.isNullOrBlank()) return@collect
+                    val isOnline = _uiState.value.networkStatus.isOnline
+                    _uiState.update { state ->
+                        state.copy(
+                            cloudSyncState = if (isOnline) {
+                                CloudSyncState.Active(
+                                    syncedMemories = cloudMems.size,
+                                    syncedConversations = cloudConvs.size,
+                                    lastSyncMs = System.currentTimeMillis(),
+                                )
+                            } else {
+                                CloudSyncState.OfflineCached(
+                                    syncedMemories = cloudMems.size,
+                                    syncedConversations = cloudConvs.size,
+                                )
+                            },
+                        )
+                    }
+                }
+            }
+        }
     }
 
     private fun initializePersistenceIfAvailable() {
@@ -511,6 +679,9 @@ class MainViewModel(
             val prefs = preferencesStore?.getSnapshot()
             if (prefs?.backgroundServerEnabled != false) {
                 backgroundHttpServer?.start(preferredPort = prefs?.backgroundServerPort ?: 8765)
+            }
+            launch {
+                aiResponseStreamer?.warmUp(prefs?.languageMode ?: LanguageMode.HINGLISH)
             }
         }
     }
@@ -820,6 +991,13 @@ class MainViewModel(
                                 convId = convId,
                                 memoryApprovalDraft = event.memoryApprovalDraft,
                                 suggestedWebSearchQuery = event.suggestedWebSearchQuery,
+                                latencyMs = event.latencyMs,
+                            )
+                            handleCameraVisionSideEffects(
+                                command = effectiveCommand,
+                                requiresCameraPermission = event.requiresCameraPermission,
+                                action = event.cameraVisionAction,
+                                replyText = event.finalText,
                             )
                         }
                     }
@@ -874,6 +1052,7 @@ class MainViewModel(
         memoryApprovalDraft: String?,
         suggestedWebSearchQuery: String? = null,
         preserveSkydiveTaskState: Boolean = false,
+        latencyMs: Long = 0L,
     ) {
         val agent = getAgentById(agentId) ?: _uiState.value.activeAgent
         val historyItem = CommandHistoryItem(
@@ -941,10 +1120,26 @@ class MainViewModel(
                 assistantState = AssistantState.STANDBY,
                 commandHistory = (listOf(historyItem) + state.commandHistory).take(20),
                 liveTaskState = updatedLiveTask,
+                lastResponseLatencyMs = latencyMs,
             )
         }
 
-        if (!isError && _uiState.value.speakResponsesAloud && !_uiState.value.isEmergencyStopped) {
+        val uid = activeCloudUid.value
+        val cloudRepo = cloudSyncRepository
+        if (!uid.isNullOrBlank() && cloudRepo != null && convId != null) {
+            viewModelScope.launch {
+                cloudRepo.upsertConversationSummary(
+                    uid = uid,
+                    conversationId = convId,
+                    title = commandText.ifBlank { "SARA Session" },
+                    lastMessage = finalText,
+                    agentId = agentId.name,
+                    runMode = runMode,
+                )
+            }
+        }
+
+        if (_uiState.value.speakResponsesAloud && !_uiState.value.isEmergencyStopped) {
             speakText(finalText, savedMsgId)
         }
     }
@@ -1004,6 +1199,72 @@ class MainViewModel(
             voiceController?.stopSpeaking()
         } else {
             speakText(message.text, message.id)
+        }
+    }
+
+    fun speakLatestResponse() {
+        val state = _uiState.value
+        if (state.voiceStatus.isSpeaking) {
+            speechEngine?.stop()
+            voiceController?.stopSpeaking()
+            return
+        }
+        val text = state.liveResponseText.ifBlank { return }
+        speakText(text, messageId = null)
+    }
+
+    private fun syncOfflineQueueIfOnline() {
+        val queue = offlineSyncQueue ?: return
+        val streamer = aiResponseStreamer ?: return
+        val state = _uiState.value
+        if (!state.networkStatus.isOnline || state.operatingMode == OperatingMode.OFFLINE) return
+        val pending = queue.drainAll()
+        if (pending.isEmpty()) return
+
+        viewModelScope.launch {
+            var syncedCount = 0
+            for (item in pending) {
+                var syncedReply = ""
+                runCatching {
+                    streamer.streamConversationTurn(
+                        userPrompt = item.prompt,
+                        conversationId = item.conversationId,
+                        languageMode = item.languageMode,
+                    ).collect { chunk ->
+                        syncedReply = chunk
+                    }
+                }
+                if (syncedReply.isNotBlank()) {
+                    syncedCount++
+                    val targetConvId = item.conversationId ?: activeConvIdFlow.value
+                    val enriched = "[Auto-Synced Online Reply] ${item.prompt}:\n$syncedReply"
+                    if (conversationRepository != null && targetConvId != null) {
+                        conversationRepository.appendMessage(
+                            conversationId = targetConvId,
+                            role = MessageRole.SARA,
+                            text = enriched,
+                            agentId = AgentId.PERSONAL_ASSISTANT,
+                            runMode = EffectiveRunMode.ONLINE,
+                            isError = false,
+                        )
+                    }
+                    _uiState.update {
+                        it.copy(
+                            liveResponseText = enriched,
+                            effectiveRunMode = EffectiveRunMode.ONLINE,
+                            lastCommandError = false,
+                        )
+                    }
+                    if (_uiState.value.speakResponsesAloud && !_uiState.value.isEmergencyStopped) {
+                        speakText(syncedReply)
+                    }
+                } else {
+                    queue.enqueue(item.prompt, item.conversationId, item.languageMode)
+                }
+            }
+            if (syncedCount > 0) {
+                SaraErrorLogger.info("OfflineSync", "Synced $syncedCount offline command(s) after network reconnect.")
+            }
         }
     }
 
@@ -1092,12 +1353,25 @@ class MainViewModel(
 
     fun saveApprovedMemory(category: MemoryCategory, title: String, content: String) {
         viewModelScope.launch {
-            memoryRepository?.saveApprovedMemory(
+            val savedId = memoryRepository?.saveApprovedMemory(
                 category = category,
                 title = title,
                 content = content,
                 userApproved = true,
             )
+            val uid = activeCloudUid.value
+            if (!uid.isNullOrBlank() && savedId != null) {
+                cloudSyncRepository?.upsertMemory(
+                    uid = uid,
+                    memory = MemoryEntity(
+                        id = savedId,
+                        category = category.name,
+                        title = title,
+                        content = content,
+                        isUserApproved = true,
+                    ),
+                )
+            }
             _uiState.update {
                 it.copy(
                     pendingMemoryApprovalDraft = null,
@@ -1115,18 +1389,39 @@ class MainViewModel(
     fun updateMemory(memory: MemoryEntity, title: String, content: String, category: MemoryCategory) {
         viewModelScope.launch {
             memoryRepository?.updateMemory(memory, title, content, category)
+            val uid = activeCloudUid.value
+            if (!uid.isNullOrBlank()) {
+                cloudSyncRepository?.upsertMemory(
+                    uid = uid,
+                    memory = memory.copy(
+                        title = title,
+                        content = content,
+                        category = category.name,
+                        updatedAt = System.currentTimeMillis(),
+                    ),
+                )
+            }
         }
     }
 
     fun deleteMemory(memory: MemoryEntity) {
         viewModelScope.launch {
             memoryRepository?.deleteMemory(memory)
+            val uid = activeCloudUid.value
+            if (!uid.isNullOrBlank()) {
+                cloudSyncRepository?.deleteMemory(uid, memory.id)
+            }
         }
     }
 
     fun clearAllMemories() {
         viewModelScope.launch {
+            val existing = memoryRepository?.getAllOnce().orEmpty()
             memoryRepository?.clearAllMemories()
+            val uid = activeCloudUid.value
+            if (!uid.isNullOrBlank()) {
+                existing.forEach { cloudSyncRepository?.deleteMemory(uid, it.id) }
+            }
         }
     }
 
@@ -1370,7 +1665,7 @@ class MainViewModel(
         val endpoint = _uiState.value.localAiEndpoint
         viewModelScope.launch {
             _uiState.update { it.copy(isTestingLocalAi = true) }
-            val health = provider.checkHealth(endpoint)
+            val health = provider.checkHealth(endpoint, forceRefresh = true)
             _uiState.update {
                 it.copy(
                     isTestingLocalAi = false,
@@ -1403,6 +1698,113 @@ class MainViewModel(
     fun toggleBackgroundHttpServerNow() {
         val running = backgroundHttpServer?.state?.value?.isRunning == true
         setBackgroundServerConfig(enabled = !running, port = _uiState.value.backgroundServerPort)
+    }
+
+    fun restartBackgroundServer() {
+        val port = _uiState.value.backgroundServerPort
+        viewModelScope.launch {
+            _uiState.update { it.copy(backgroundServerEnabled = true) }
+            preferencesStore?.updateBackgroundServerConfig(true, port)
+            val server = backgroundHttpServer
+            server?.stop()
+            val ok = server?.start(preferredPort = port) ?: false
+            _uiState.update {
+                it.copy(
+                    liveResponseText = if (ok) {
+                        "SARA Background Server restarted at ${server?.state?.value?.baseUrl}"
+                    } else {
+                        "Background server restart karne mein problem aayi, Inbuilt Hybrid Engine active hai."
+                    },
+                    lastCommandError = !ok,
+                )
+            }
+        }
+    }
+
+    fun attemptAutoCloudSignIn(context: Context) {
+        if (cloudSyncRepository == null || activeCloudUid.value != null) return
+        viewModelScope.launch {
+            GoogleAuthHelper.attemptAutoSignIn(context)
+        }
+    }
+
+    fun signInWithGoogle(context: Context) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSigningInWithGoogle = true, cloudAuthError = null) }
+            val result = GoogleAuthHelper.signInWithGoogle(context)
+            result.onSuccess { user ->
+                _uiState.update {
+                    it.copy(
+                        isSigningInWithGoogle = false,
+                        cloudAuthError = null,
+                        liveResponseText = "Google Cloud Sync connected (${user.email ?: user.uid}). Ab aapka data online & offline sync rahega.",
+                        lastCommandError = false,
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isSigningInWithGoogle = false,
+                        cloudAuthError = err.localizedMessage ?: "Google Sign-In failed.",
+                    )
+                }
+            }
+        }
+    }
+
+    fun signOutFromCloud(context: Context) {
+        viewModelScope.launch {
+            GoogleAuthHelper.signOut(context) {
+                cloudSyncObserveJob?.cancel()
+                activeCloudUid.value = null
+            }
+            _uiState.update {
+                it.copy(
+                    cloudUser = null,
+                    cloudSyncState = CloudSyncState.SignedOut,
+                    cloudAuthError = null,
+                    liveResponseText = "Cloud account sign-out ho gaya. SARA Local Offline Engine chalu rahega.",
+                    lastCommandError = false,
+                )
+            }
+        }
+    }
+
+    fun syncNowToCloud() {
+        syncOfflineQueueIfOnline()
+        val uid = activeCloudUid.value
+        val cloudRepo = cloudSyncRepository
+        viewModelScope.launch {
+            val prefs = preferencesStore?.getSnapshot()
+            if (prefs?.backgroundServerEnabled != false) {
+                backgroundHttpServer?.start(preferredPort = prefs?.backgroundServerPort ?: 8765)
+            }
+            if (!uid.isNullOrBlank() && cloudRepo != null && prefs != null) {
+                _uiState.update { it.copy(cloudSyncState = CloudSyncState.Syncing) }
+                val user = _uiState.value.cloudUser
+                cloudRepo.syncUserProfile(
+                    uid = uid,
+                    displayName = user?.displayName ?: "SARA User",
+                    email = user?.email.orEmpty(),
+                    prefs = prefs,
+                )
+                val memories = runCatching { memoryRepository?.getAllOnce().orEmpty() }.getOrDefault(emptyList())
+                memories.take(50).forEach { mem -> cloudRepo.upsertMemory(uid, mem) }
+                _uiState.update {
+                    it.copy(
+                        liveResponseText = "Cloud Firestore + Offline Queue sync complete (${memories.size} memory records).",
+                        lastCommandError = false,
+                    )
+                }
+            } else {
+                _uiState.update {
+                    it.copy(
+                        liveResponseText = "Local Server & Offline Sync Queue refresh ho gayi. Cross-device backup ke liye Google Sign-In karein.",
+                        lastCommandError = false,
+                    )
+                }
+            }
+        }
     }
 
     // Gemini Live Overlay, Continuous Hands-Free, Voice Profile & Google Search
@@ -1689,9 +2091,282 @@ class MainViewModel(
         _uiState.update { it.copy(activeAgent = agent) }
     }
 
+    private fun handleCameraVisionSideEffects(
+        command: String,
+        requiresCameraPermission: Boolean,
+        action: CameraVisionSubAction?,
+        replyText: String,
+    ) {
+        if (requiresCameraPermission) {
+            pendingCameraActionCommand = command
+            _uiState.update { it.copy(needsCameraPermissionRequest = true) }
+            return
+        }
+        when (action) {
+            CameraVisionSubAction.OPEN_LIVE -> {
+                _uiState.update { it.copy(isVisionCameraOpen = true) }
+            }
+            CameraVisionSubAction.OPEN_FRONT -> {
+                visionFrameBuffer?.setFrontCamera(true)
+                _uiState.update { it.copy(isFrontCamera = true, isVisionCameraOpen = true) }
+            }
+            CameraVisionSubAction.OPEN_BACK -> {
+                visionFrameBuffer?.setFrontCamera(false)
+                _uiState.update { it.copy(isFrontCamera = false, isVisionCameraOpen = true) }
+            }
+            CameraVisionSubAction.START_BACKGROUND -> {
+                appContext?.let { ctx ->
+                    runCatching {
+                        SaraCameraService.start(ctx, _uiState.value.isFrontCamera)
+                    }
+                }
+            }
+            CameraVisionSubAction.SWITCH_LENS -> {
+                if (_uiState.value.isBackgroundCameraActive) {
+                    appContext?.let { ctx ->
+                        runCatching {
+                            ctx.startService(
+                                Intent(ctx, SaraCameraService::class.java).apply {
+                                    this.action = SaraCameraService.ACTION_SWITCH_LENS
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+            CameraVisionSubAction.STOP_CAMERA -> {
+                closeVisionCamera(stopBackgroundToo = true)
+            }
+            CameraVisionSubAction.ASK_SCENE -> {
+                _uiState.update {
+                    it.copy(
+                        visionAnswerText = replyText,
+                        visionConversationTurns = (it.visionConversationTurns + ("User" to command) + ("SARA" to replyText)).takeLast(10),
+                    )
+                }
+            }
+            null -> Unit
+        }
+    }
+
+    fun consumeCameraPermissionTrigger() {
+        _uiState.update { it.copy(needsCameraPermissionRequest = false) }
+    }
+
+    fun openVisionCamera(
+        front: Boolean? = null,
+        hasCameraPermission: Boolean,
+        requestCameraPermission: () -> Unit,
+    ) {
+        if (!hasCameraPermission) {
+            pendingCameraOpenAfterPermission = front ?: _uiState.value.isFrontCamera
+            requestCameraPermission()
+            return
+        }
+        if (front != null) {
+            visionFrameBuffer?.setFrontCamera(front)
+        }
+        _uiState.update {
+            it.copy(
+                isFrontCamera = front ?: it.isFrontCamera,
+                isVisionCameraOpen = true,
+                visionCameraError = null,
+            )
+        }
+    }
+
+    fun closeVisionCamera(stopBackgroundToo: Boolean = false) {
+        activeVisionJob?.cancel()
+        if (stopBackgroundToo || !_uiState.value.isBackgroundCameraActive) {
+            cameraVisionManager?.unbindAll()
+        }
+        if (stopBackgroundToo) {
+            appContext?.let { ctx -> runCatching { SaraCameraService.stop(ctx) } }
+        } else if (_uiState.value.isBackgroundCameraActive) {
+            appContext?.let { ctx ->
+                runCatching { SaraCameraService.start(ctx, _uiState.value.isFrontCamera) }
+            }
+        }
+        _uiState.update {
+            it.copy(
+                isVisionCameraOpen = false,
+                isAnalyzingVision = false,
+                visionStreamingText = "",
+            )
+        }
+    }
+
+    fun switchVisionCamera() {
+        val nextFront = !_uiState.value.isFrontCamera
+        visionFrameBuffer?.setFrontCamera(nextFront)
+        _uiState.update { it.copy(isFrontCamera = nextFront) }
+        if (_uiState.value.isBackgroundCameraActive && !_uiState.value.isVisionCameraOpen) {
+            appContext?.let { ctx ->
+                runCatching { SaraCameraService.start(ctx, nextFront) }
+            }
+        }
+    }
+
+    fun toggleVisionTorch() {
+        val nextTorch = !_uiState.value.isTorchEnabled
+        val ok = cameraVisionManager?.setTorch(nextTorch) ?: false
+        if (!ok && nextTorch) {
+            _uiState.update { it.copy(visionCameraError = "Torch sirf Back camera par flash hardware hone par chalti hai.") }
+        }
+    }
+
+    fun setBackgroundCameraActive(
+        enabled: Boolean,
+        hasCameraPermission: Boolean,
+        requestCameraPermission: () -> Unit,
+    ) {
+        val ctx = appContext ?: return
+        if (enabled && !hasCameraPermission) {
+            pendingBackgroundCameraAfterPermission = true
+            requestCameraPermission()
+            return
+        }
+        if (enabled) {
+            runCatching { SaraCameraService.start(ctx, _uiState.value.isFrontCamera) }
+        } else {
+            runCatching { SaraCameraService.stop(ctx) }
+        }
+    }
+
+    fun bindLiveCameraPreview(
+        lifecycleOwner: androidx.lifecycle.LifecycleOwner,
+        previewView: androidx.camera.view.PreviewView,
+        useFrontCamera: Boolean,
+    ) {
+        cameraVisionManager?.currentLanguageMode = _uiState.value.languageMode
+        cameraVisionManager?.bindCamera(
+            lifecycleOwner = lifecycleOwner,
+            previewView = previewView,
+            useFrontCamera = useFrontCamera,
+            enableTorch = _uiState.value.isTorchEnabled && !useFrontCamera,
+        )
+    }
+
+    fun askCameraQuestion(
+        question: String,
+        hasCameraPermission: Boolean,
+        requestCameraPermission: () -> Unit,
+    ) {
+        val trimmed = question.trim().ifBlank {
+            "Mere saamne camera mein kya dikhai de raha hai? Sab detail mein batao."
+        }
+        if (!hasCameraPermission) {
+            pendingCameraActionCommand = trimmed
+            requestCameraPermission()
+            return
+        }
+
+        val engine = visionAiEngine ?: return
+        val manager = cameraVisionManager
+        activeVisionJob?.cancel()
+        if (speechEngine?.isSpeaking?.value == true) {
+            speechEngine.stop()
+        }
+        networkMonitor.refreshNow()
+        val currentState = _uiState.value
+        val net = networkMonitor.networkStatus.value
+        val runMode = resolveEffectiveMode(currentState.operatingMode, net)
+        manager?.currentLanguageMode = currentState.languageMode
+
+        activeVisionJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isAnalyzingVision = true,
+                    visionStreamingText = "SARA camera view dekh rahi hai...",
+                    visionCameraError = null,
+                )
+            }
+            val frame = if (visionFrameBuffer?.hasFreshFrame(2_500L) == true) {
+                visionFrameBuffer.copyLatestFrame()
+            } else {
+                manager?.captureSingleFrame(
+                    useFrontCamera = _uiState.value.isFrontCamera,
+                    languageMode = currentState.languageMode,
+                )
+            }
+
+            engine.analyzeCurrentScene(
+                question = trimmed,
+                languageMode = currentState.languageMode,
+                isOnline = runMode == EffectiveRunMode.ONLINE,
+                historyTurns = currentState.visionConversationTurns,
+                providedFrame = frame,
+            ).collect { event ->
+                when (event) {
+                    is VisionAnalysisEvent.Streaming -> {
+                        _uiState.update {
+                            it.copy(
+                                isAnalyzingVision = true,
+                                visionStreamingText = event.partialText,
+                            )
+                        }
+                    }
+                    is VisionAnalysisEvent.Completed -> {
+                        val nextHistory = (currentState.visionConversationTurns + ("User" to trimmed) + ("SARA" to event.finalText)).takeLast(10)
+                        _uiState.update {
+                            it.copy(
+                                isAnalyzingVision = false,
+                                visionStreamingText = "",
+                                visionAnswerText = event.finalText,
+                                liveResponseText = event.finalText,
+                                lastCommandError = event.isError,
+                                visionConversationTurns = nextHistory,
+                            )
+                        }
+                        if (_uiState.value.speakResponsesAloud && !_uiState.value.isEmergencyStopped) {
+                            speakText(event.finalText, messageId = null)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fun onCameraPermissionResult(granted: Boolean) {
+        _uiState.update { it.copy(needsCameraPermissionRequest = false) }
+        if (!granted) {
+            pendingCameraActionCommand = null
+            pendingCameraOpenAfterPermission = null
+            pendingBackgroundCameraAfterPermission = false
+            _uiState.update {
+                it.copy(
+                    visionCameraError = "Camera permission deny ki gayi hai. Settings ya Permissions Dashboard se CAMERA allow karein.",
+                    liveResponseText = "Camera permission nahi mili. Settings se CAMERA allow karke dubara try karein.",
+                    lastCommandError = true,
+                )
+            }
+            return
+        }
+
+        val bgPending = pendingBackgroundCameraAfterPermission
+        val openFrontPending = pendingCameraOpenAfterPermission
+        val cmdPending = pendingCameraActionCommand
+        pendingBackgroundCameraAfterPermission = false
+        pendingCameraOpenAfterPermission = null
+        pendingCameraActionCommand = null
+
+        if (bgPending) {
+            appContext?.let { ctx -> runCatching { SaraCameraService.start(ctx, _uiState.value.isFrontCamera) } }
+        }
+        if (openFrontPending != null) {
+            visionFrameBuffer?.setFrontCamera(openFrontPending)
+            _uiState.update { it.copy(isFrontCamera = openFrontPending, isVisionCameraOpen = true) }
+        }
+        if (!cmdPending.isNullOrBlank()) {
+            executeCommand(cmdPending)
+        }
+    }
+
     fun triggerEmergencyStop() {
         skydiveAutomationEngine?.cancel()
         activeCommandJob?.cancel()
+        activeVisionJob?.cancel()
+        closeVisionCamera(stopBackgroundToo = true)
         recognitionEngine?.cancelAndRelease()
         speechEngine?.stop()
         voiceController?.stopListening()
@@ -1809,6 +2484,12 @@ class MainViewModel(
                         selfHealingEngine = container.selfHealingEngine,
                         localAiServerProvider = container.localAiServerProvider,
                         backgroundHttpServer = container.backgroundHttpServer,
+                        offlineSyncQueue = container.offlineSyncQueue,
+                        aiResponseStreamer = container.aiResponseStreamer,
+                        visionFrameBuffer = container.visionFrameBuffer,
+                        cameraVisionManager = container.cameraVisionManager,
+                        visionAiEngine = container.visionAiEngine,
+                        cloudSyncRepository = container.cloudSyncRepository,
                     ) as T
                 }
             }

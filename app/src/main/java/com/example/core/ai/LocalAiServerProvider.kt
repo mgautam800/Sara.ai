@@ -15,7 +15,10 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+
+private const val UNREACHABLE_COOLDOWN_MS = 15_000L
 
 data class LocalServerHealth(
     val reachable: Boolean,
@@ -27,19 +30,33 @@ data class LocalServerHealth(
 
 class LocalAiServerProvider(
     private val httpClient: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(3, TimeUnit.SECONDS)
-        .readTimeout(45, TimeUnit.SECONDS)
-        .writeTimeout(15, TimeUnit.SECONDS)
+        .connectTimeout(900, TimeUnit.MILLISECONDS)
+        .readTimeout(25, TimeUnit.SECONDS)
+        .writeTimeout(10, TimeUnit.SECONDS)
         .build(),
 ) {
     private val moshi = Moshi.Builder().build()
     private val mapAdapter = moshi.adapter<Map<String, Any?>>(
         Types.newParameterizedType(Map::class.java, String::class.java, Any::class.java),
     )
+    private val lastUnreachableAtMs = ConcurrentHashMap<String, Long>()
 
-    suspend fun checkHealth(endpoint: String): LocalServerHealth = withContext(Dispatchers.IO) {
+    suspend fun checkHealth(
+        endpoint: String,
+        forceRefresh: Boolean = false,
+    ): LocalServerHealth = withContext(Dispatchers.IO) {
         val base = normalizeBaseUrl(endpoint)
-        val startMs = System.currentTimeMillis()
+        val now = System.currentTimeMillis()
+        val lastFail = lastUnreachableAtMs[base]
+        if (!forceRefresh && lastFail != null && (now - lastFail) < UNREACHABLE_COOLDOWN_MS) {
+            return@withContext LocalServerHealth(
+                reachable = false,
+                endpoint = base,
+                latencyMs = 0L,
+                detail = "Standby (fast failover active for ${(UNREACHABLE_COOLDOWN_MS - (now - lastFail)) / 1000}s)",
+            )
+        }
+        val startMs = now
         runCatching {
             val request = Request.Builder()
                 .url("$base/v1/models")
@@ -48,6 +65,7 @@ class LocalAiServerProvider(
             httpClient.newCall(request).execute().use { response ->
                 val latency = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
                 if (!response.isSuccessful) {
+                    lastUnreachableAtMs[base] = System.currentTimeMillis()
                     return@withContext LocalServerHealth(
                         reachable = false,
                         endpoint = base,
@@ -55,6 +73,7 @@ class LocalAiServerProvider(
                         detail = "HTTP ${response.code} from $base/v1/models",
                     )
                 }
+                lastUnreachableAtMs.remove(base)
                 val rawBody = response.body?.string().orEmpty()
                 val models = parseModels(rawBody)
                 LocalServerHealth(
@@ -70,6 +89,7 @@ class LocalAiServerProvider(
                 )
             }
         }.getOrElse { err ->
+            lastUnreachableAtMs[base] = System.currentTimeMillis()
             LocalServerHealth(
                 reachable = false,
                 endpoint = base,

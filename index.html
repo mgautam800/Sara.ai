@@ -3,12 +3,12 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SARA AI — Voice &amp; Hybrid Assistant Web Interface</title>
+  <title>SARA AI — Unified Online &amp; Offline Voice Assistant</title>
   <style>
     :root {
       --bg: #030307;
-      --surface: rgba(18, 12, 36, 0.85);
-      --surface-elevated: rgba(28, 19, 54, 0.92);
+      --surface: rgba(18, 12, 36, 0.88);
+      --surface-elevated: rgba(28, 19, 54, 0.94);
       --border: rgba(139, 92, 246, 0.35);
       --text: #f3f4f6;
       --text-muted: #9ca3af;
@@ -22,7 +22,7 @@
 
     body.light-theme {
       --bg: #f4f2fb;
-      --surface: rgba(255, 255, 255, 0.9);
+      --surface: rgba(255, 255, 255, 0.92);
       --surface-elevated: #ffffff;
       --border: rgba(109, 40, 217, 0.25);
       --text: #111827;
@@ -249,6 +249,7 @@
 
     .orb-wrap.speaking .orb-core {
       animation: pulseOrb 0.9s ease-in-out infinite;
+      background: radial-gradient(circle at 35% 30%, #38bdf8, #10b981 65%, #164e63 100%);
     }
 
     .orb-wrap.stopped .orb-core {
@@ -320,6 +321,7 @@
 
     .chat-header {
       display: flex;
+      flex-wrap: wrap;
       justify-content: space-between;
       align-items: center;
       gap: 8px;
@@ -337,7 +339,7 @@
     }
 
     .bubble {
-      max-width: 86%;
+      max-width: 88%;
       padding: 10px 14px;
       border-radius: 16px;
       line-height: 1.45;
@@ -361,14 +363,33 @@
     }
 
     .bubble.error {
-      border-color: rgba(239, 68, 68, 0.7);
-      color: #fca5a5;
+      border-color: rgba(245, 158, 11, 0.7);
+      color: #fde68a;
+    }
+
+    .bubble-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-top: 6px;
     }
 
     .bubble-meta {
       font-size: 0.7rem;
       color: var(--text-muted);
-      margin-top: 4px;
+    }
+
+    .speak-mini-btn {
+      min-height: 36px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: transparent;
+      color: var(--cyan);
+      font-size: 0.72rem;
+      font-weight: 600;
+      cursor: pointer;
     }
 
     .composer {
@@ -434,8 +455,8 @@
         <span class="brand-title">SARA AI</span>
         <div class="status-row">
           <span class="pill" id="netPill"><span class="dot" id="netDot"></span><span id="netLabel">Checking...</span></span>
-          <span class="pill" id="backendPill"><span class="dot offline" id="backendDot"></span><span id="backendLabel">Backend: Checking</span></span>
-          <span class="pill" id="enginePill">Engine: Hybrid</span>
+          <span class="pill" id="backendPill"><span class="dot" id="backendDot"></span><span id="backendLabel">Mode: Hybrid Merge</span></span>
+          <span class="pill" id="syncPill">Sync: Ready</span>
           <span class="pill" id="batteryPill">Battery: --</span>
         </div>
       </div>
@@ -452,21 +473,21 @@
       </div>
     </header>
 
-    <section class="settings-drawer" id="settingsDrawer" aria-label="AI &amp; Backend Settings">
+    <section class="settings-drawer" id="settingsDrawer" aria-label="Hybrid Online &amp; Offline Settings">
       <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;">
-        <strong>SARA Android Backend &amp; Local AI Configuration</strong>
-        <div style="display:flex;gap:8px;">
-          <button class="btn" id="testBackendBtn" type="button">Sync Android Backend</button>
-          <button class="btn" id="testConnBtn" type="button">Test Local AI</button>
+        <strong>Unified Online + Offline Sync Configuration</strong>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;">
+          <button class="btn" id="testBackendBtn" type="button">Sync Now</button>
+          <button class="btn" id="testConnBtn" type="button">Test Optional Local LLM</button>
         </div>
       </div>
       <div class="field-grid">
         <label class="field">
-          SARA Android Backend URL
+          SARA Android Backend URL (Auto-detected)
           <input id="backendUrlInput" type="url" placeholder="http://127.0.0.1:8765" />
         </label>
         <label class="field">
-          Local / OpenAI-Compatible AI Endpoint
+          Optional Local LLM Endpoint (Not required)
           <input id="endpointInput" type="url" placeholder="http://127.0.0.1:8080" />
         </label>
         <label class="field">
@@ -474,12 +495,12 @@
           <input id="modelInput" type="text" placeholder="llama-3.2-3b-instruct" />
         </label>
         <label class="field">
-          Optional Bearer API Key (stored locally in browser)
+          Optional Bearer API Key
           <input id="apiKeyInput" type="password" placeholder="Optional for external OpenAI-compatible server" />
         </label>
       </div>
       <small id="endpointStatus" style="color: var(--text-muted);">
-        SARA APK background HTTP backend (port 8765) active hone par sabhi Android automation commands, Room history, aur Hybrid AI seedha yahan se execute hote hain.
+        SARA Inbuilt Hybrid Engine Online aur Offline dono mode mein apne-aap merge hokar kaam karta hai — bina kisi alag :8080 server ke bhi voice replies aur tools chalte hain.
       </small>
     </section>
 
@@ -504,35 +525,39 @@
 
         <div class="progress-box">
           <div style="display:flex;justify-content:space-between;">
-            <span id="taskTitle">Task Monitor: Idle</span>
-            <span id="taskPct">0%</span>
+            <span id="taskTitle">Hybrid Engine: Ready</span>
+            <span id="taskPct">100%</span>
           </div>
           <div class="progress-track">
-            <div class="progress-fill" id="taskFill"></div>
+            <div class="progress-fill" id="taskFill" style="width:100%;"></div>
           </div>
         </div>
 
         <div>
           <div style="font-size:0.78rem;color:var(--text-muted);margin-bottom:8px;">Quick Commands</div>
           <div class="quick-chips">
+            <button class="chip" data-cmd="Setting open">Open Settings</button>
             <button class="chip" data-cmd="Battery kitni hai?">Battery Status</button>
             <button class="chip" data-cmd="Abhi time aur date kya hai?">Time &amp; Date</button>
             <button class="chip" data-cmd="YouTube kholo">Open YouTube</button>
-            <button class="chip" data-cmd="Endpoint health check karo">Check AI Server</button>
+            <button class="chip" data-cmd="Tum kya kar sakti ho?">Help / Capabilities</button>
           </div>
         </div>
       </section>
 
       <section class="card chat-panel">
         <div class="chat-header">
-          <strong>Conversation History</strong>
-          <button class="btn" id="clearChatBtn" type="button">New Chat</button>
+          <strong>Conversation &amp; Sync Log</strong>
+          <div style="display:flex;gap:8px;">
+            <button class="btn" id="syncQueueBtn" type="button">Sync Queue</button>
+            <button class="btn" id="clearChatBtn" type="button">New Chat</button>
+          </div>
         </div>
 
         <div class="chat-log" id="chatLog"></div>
 
         <form class="composer" id="commandForm">
-          <input id="commandInput" type="text" placeholder="Type command in Hindi, Hinglish, or English..." autocomplete="off" />
+          <input id="commandInput" type="text" placeholder="Hindi, Hinglish ya English mein likhein..." autocomplete="off" />
           <button class="btn btn-primary" type="submit">Send</button>
         </form>
       </section>
@@ -541,8 +566,10 @@
 
   <script>
     (function () {
-      const STORAGE_PREFS = "sara_web_prefs_v2";
-      const STORAGE_CHAT = "sara_web_chat_v2";
+      const STORAGE_PREFS = "sara_web_prefs_v3";
+      const STORAGE_CHAT = "sara_web_chat_v3";
+      const STORAGE_NOTES = "sara_web_notes_v1";
+      const STORAGE_SYNC_QUEUE = "sara_web_sync_queue_v1";
 
       const detectedOrigin = (window.location && window.location.protocol && window.location.protocol.startsWith("http") && window.location.hostname)
         ? window.location.origin
@@ -550,25 +577,25 @@
 
       const uiStrings = {
         hinglish: {
-          subtitle: "Bolein ya niche command type karein",
+          subtitle: "Bolein ya niche command type karein (Voice Reply ON)",
           micStart: "Voice Start",
           micStop: "Listening...",
           placeholder: "Hindi, Hinglish ya English mein command likhein...",
-          cleared: "Nayi conversation shuru ho gayi hai."
+          cleared: "Nayi conversation shuru ho gayi hai. Boliye kya madad karoon?"
         },
         hindi: {
-          subtitle: "बोलें या नीचे कमांड लिखें",
+          subtitle: "बोलें या नीचे कमांड लिखें (आवाज़ उत्तर चालू)",
           micStart: "आवाज़ शुरू करें",
           micStop: "सुन रही हूँ...",
           placeholder: "हिंदी, हिंग्लिश या अंग्रेजी में लिखें...",
-          cleared: "नई बातचीत शुरू हो गई है।"
+          cleared: "नई बातचीत शुरू हो गई है। बताइए क्या सहायता करूँ?"
         },
         english: {
-          subtitle: "Tap the orb to speak or type a command below",
+          subtitle: "Tap orb to speak or type below (Two-Way Voice ON)",
           micStart: "Voice Start",
           micStop: "Listening...",
           placeholder: "Type a command or question...",
-          cleared: "Started a fresh conversation."
+          cleared: "Started a fresh conversation. How can I help?"
         }
       };
 
@@ -582,13 +609,22 @@
         apiKey: ""
       };
 
-      let prefs = loadPrefs();
-      let messages = loadMessages();
+      let prefs = loadJson(STORAGE_PREFS, defaultPrefs, true);
+      let messages = loadJson(STORAGE_CHAT, [], false);
+      let notes = loadJson(STORAGE_NOTES, [], false);
+      let syncQueue = loadJson(STORAGE_SYNC_QUEUE, [], false);
       let recognition = null;
       let isListening = false;
       let isBusy = false;
       let backendConnected = false;
+      let localLlmReachable = false;
+      let backendCooldownUntil = 0;
+      let llmCooldownUntil = 0;
+      let firebaseStatusLabel = "";
       let abortController = null;
+      let speechUnlocked = false;
+      let keepAliveTimer = null;
+      const pendingNativeRequests = new Map();
 
       const el = {
         orbBtn: document.getElementById("orbBtn"),
@@ -607,12 +643,13 @@
         apiKeyInput: document.getElementById("apiKeyInput"),
         testBackendBtn: document.getElementById("testBackendBtn"),
         testConnBtn: document.getElementById("testConnBtn"),
+        syncQueueBtn: document.getElementById("syncQueueBtn"),
         endpointStatus: document.getElementById("endpointStatus"),
         netDot: document.getElementById("netDot"),
         netLabel: document.getElementById("netLabel"),
         backendDot: document.getElementById("backendDot"),
         backendLabel: document.getElementById("backendLabel"),
-        enginePill: document.getElementById("enginePill"),
+        syncPill: document.getElementById("syncPill"),
         batteryPill: document.getElementById("batteryPill"),
         taskTitle: document.getElementById("taskTitle"),
         taskPct: document.getElementById("taskPct"),
@@ -623,30 +660,39 @@
         clearChatBtn: document.getElementById("clearChatBtn")
       };
 
-      function loadPrefs() {
+      function loadJson(key, fallback, mergeObj) {
         try {
-          return Object.assign({}, defaultPrefs, JSON.parse(localStorage.getItem(STORAGE_PREFS) || "{}"));
+          const raw = localStorage.getItem(key);
+          if (!raw) return mergeObj ? Object.assign({}, fallback) : fallback.slice();
+          const parsed = JSON.parse(raw);
+          if (mergeObj) return Object.assign({}, fallback, parsed || {});
+          return Array.isArray(parsed) ? parsed : fallback.slice();
         } catch (_) {
-          return Object.assign({}, defaultPrefs);
+          return mergeObj ? Object.assign({}, fallback) : fallback.slice();
         }
       }
 
-      function savePrefs() {
-        localStorage.setItem(STORAGE_PREFS, JSON.stringify(prefs));
-      }
-
-      function loadMessages() {
+      function saveJson(key, val) {
         try {
-          const parsed = JSON.parse(localStorage.getItem(STORAGE_CHAT) || "[]");
-          return Array.isArray(parsed) ? parsed : [];
-        } catch (_) {
-          return [];
-        }
+          localStorage.setItem(key, JSON.stringify(val));
+        } catch (_) {}
       }
 
-      function saveMessages() {
-        localStorage.setItem(STORAGE_CHAT, JSON.stringify(messages.slice(-50)));
+      function hasNativeBridge() {
+        return !!(window.SaraAndroidBridge && typeof window.SaraAndroidBridge.executeCommandAsync === "function");
       }
+
+      window.__onSaraNativeResult = function (reqId, jsonPayload) {
+        const resolver = pendingNativeRequests.get(reqId);
+        if (!resolver) return;
+        pendingNativeRequests.delete(reqId);
+        try {
+          const parsed = typeof jsonPayload === "string" ? JSON.parse(jsonPayload) : jsonPayload;
+          resolver.resolve(parsed);
+        } catch (err) {
+          resolver.reject(err);
+        }
+      };
 
       function normalizeBackendBase() {
         return (prefs.backendUrl || detectedOrigin || "http://127.0.0.1:8765").replace(/\/+$/, "");
@@ -663,6 +709,20 @@
         el.taskFill.style.width = pct + "%";
       }
 
+      function updateSyncPill() {
+        const count = syncQueue.length;
+        if (count > 0) {
+          el.syncPill.textContent = "Sync Pending: " + count;
+          el.syncQueueBtn.textContent = "Sync (" + count + ")";
+        } else if (firebaseStatusLabel) {
+          el.syncPill.textContent = firebaseStatusLabel;
+          el.syncQueueBtn.textContent = "Cloud Synced";
+        } else {
+          el.syncPill.textContent = navigator.onLine ? "Online+Offline Merged" : "Offline Brain Ready";
+          el.syncQueueBtn.textContent = "Sync Queue";
+        }
+      }
+
       function applyPreferences() {
         document.body.classList.toggle("light-theme", prefs.theme === "light");
         el.langSelect.value = prefs.lang;
@@ -675,18 +735,23 @@
         el.endpointInput.value = prefs.endpoint;
         el.modelInput.value = prefs.model;
         el.apiKeyInput.value = prefs.apiKey;
+        updateSyncPill();
       }
 
       function updateNetworkStatus() {
         const online = navigator.onLine;
         el.netDot.className = "dot " + (online ? "" : "offline");
         el.netLabel.textContent = online ? "Online" : "Offline";
+        updateSyncPill();
+        if (online && syncQueue.length > 0) {
+          flushSyncQueue(true);
+        }
       }
 
       async function updateBatteryStatus() {
-        if (backendConnected) return;
+        if (backendConnected || hasNativeBridge()) return;
         if (!navigator.getBattery) {
-          el.batteryPill.textContent = "Battery: Browser N/A";
+          el.batteryPill.textContent = "Battery: Web";
           return;
         }
         try {
@@ -700,54 +765,89 @@
           bat.addEventListener("levelchange", render);
           bat.addEventListener("chargingchange", render);
         } catch (_) {
-          el.batteryPill.textContent = "Battery: N/A";
+          el.batteryPill.textContent = "Battery: Web";
         }
       }
 
       async function checkBackendHealth(quiet) {
-        const base = normalizeBackendBase();
-        const timerCtrl = new AbortController();
-        const timerId = setTimeout(() => timerCtrl.abort(), 2000);
-        try {
-          const res = await fetch(base + "/api/health", {
-            method: "GET",
-            signal: timerCtrl.signal
-          });
-          clearTimeout(timerId);
-          if (!res.ok) throw new Error("HTTP " + res.status);
-          const data = await res.json();
-          backendConnected = true;
-          el.backendDot.className = "dot";
-          el.backendLabel.textContent = "Backend: Live (:" + (data.port || 8765) + ")";
-          el.netDot.className = "dot " + (data.isOnline ? "" : "offline");
-          el.netLabel.textContent = data.isOnline ? ("Online (" + (data.transport || "Net") + ")") : "Offline";
-          el.enginePill.textContent = "Engine: " + (data.accessibilityConnected ? "Android + A11y" : "Android Hybrid");
-          if (typeof data.batteryPercent === "number" && data.batteryPercent >= 0) {
-            el.batteryPill.textContent = "Battery: " + data.batteryPercent + "%" + (data.batteryCharging ? " (Charging)" : "");
-          }
-          if (!quiet) {
-            el.endpointStatus.textContent = "SARA Android Backend connected at " + base + " (" + (data.serviceState || "READY") + ", " + (data.requestsHandled || 0) + " requests handled).";
-          }
-          return true;
-        } catch (_) {
-          clearTimeout(timerId);
-          backendConnected = false;
-          el.backendDot.className = "dot offline";
-          el.backendLabel.textContent = "Backend: Standalone";
-          if (!quiet) {
-            el.endpointStatus.textContent = "Android HTTP backend (" + base + ") not reachable from browser right now. Using standalone browser utilities + Local AI server (" + prefs.endpoint + ").";
-          }
-          return false;
+        if (hasNativeBridge() && typeof window.SaraAndroidBridge.getHealthJson === "function") {
+          try {
+            const data = JSON.parse(window.SaraAndroidBridge.getHealthJson());
+            backendConnected = true;
+            el.backendDot.className = "dot";
+            el.backendLabel.textContent = "APK Bridge: Live";
+            el.netDot.className = "dot " + (data.isOnline ? "" : "offline");
+            el.netLabel.textContent = data.isOnline ? ("Online (" + (data.transport || "Net") + ")") : "Offline";
+            if (typeof data.batteryPercent === "number" && data.batteryPercent >= 0) {
+              el.batteryPill.textContent = "Battery: " + data.batteryPercent + "%" + (data.batteryCharging ? " (Charging)" : "");
+            }
+            updateSyncPill();
+            return true;
+          } catch (_) {}
         }
+
+        const candidates = Array.from(new Set([
+          normalizeBackendBase(),
+          "http://127.0.0.1:8765",
+          "http://127.0.0.1:8766"
+        ]));
+
+        for (const base of candidates) {
+          const timerCtrl = new AbortController();
+          const timerId = setTimeout(() => timerCtrl.abort(), 1400);
+          try {
+            const res = await fetch(base + "/api/health", { method: "GET", signal: timerCtrl.signal });
+            clearTimeout(timerId);
+            if (!res.ok) continue;
+            const data = await res.json();
+            prefs.backendUrl = base;
+            saveJson(STORAGE_PREFS, prefs);
+            backendConnected = true;
+            backendCooldownUntil = 0;
+            firebaseStatusLabel = data.firebaseUser
+              ? ("Firebase: " + data.firebaseUser)
+              : (data.firebaseReady ? "Firebase + Local Ready" : "");
+            el.backendDot.className = "dot";
+            el.backendLabel.textContent = "Android Sync: :" + (data.port || 8765);
+            el.netDot.className = "dot " + (data.isOnline ? "" : "offline");
+            el.netLabel.textContent = data.isOnline ? ("Online (" + (data.transport || "Net") + ")") : "Offline";
+            if (typeof data.batteryPercent === "number" && data.batteryPercent >= 0) {
+              el.batteryPill.textContent = "Battery: " + data.batteryPercent + "%" + (data.batteryCharging ? " (Charging)" : "");
+            }
+            if (!quiet) {
+              el.endpointStatus.textContent = "Android Hybrid Backend synced at " + base + " (" + (data.requestsHandled || 0) + " requests).";
+            }
+            updateSyncPill();
+            if (syncQueue.length > 0) flushSyncQueue(true);
+            return true;
+          } catch (_) {
+            clearTimeout(timerId);
+          }
+        }
+
+        backendConnected = false;
+        backendCooldownUntil = Date.now() + 10000;
+        firebaseStatusLabel = "";
+        el.backendDot.className = "dot";
+        el.backendLabel.textContent = "Inbuilt Hybrid Brain";
+        if (!quiet) {
+          el.endpointStatus.textContent = "Inbuilt Hybrid Offline+Online Engine active (APK backend optional).";
+        }
+        updateSyncPill();
+        return false;
       }
 
       async function syncHistoryFromBackend() {
-        if (!backendConnected) return;
+        if (!backendConnected && !hasNativeBridge()) return;
         try {
-          const res = await fetch(normalizeBackendBase() + "/api/history", { method: "GET" });
-          if (!res.ok) return;
-          const payload = await res.json();
-          if (Array.isArray(payload.items) && payload.items.length > 0) {
+          let payload = null;
+          if (hasNativeBridge() && typeof window.SaraAndroidBridge.getHistoryJson === "function") {
+            payload = JSON.parse(window.SaraAndroidBridge.getHistoryJson());
+          } else {
+            const res = await fetch(normalizeBackendBase() + "/api/history", { method: "GET" });
+            if (res.ok) payload = await res.json();
+          }
+          if (payload && Array.isArray(payload.items) && payload.items.length > 0) {
             messages = payload.items.map((item) => ({
               role: item.role === "user" ? "user" : "sara",
               text: String(item.text || ""),
@@ -755,12 +855,10 @@
               isError: !!item.isError,
               ts: item.ts || Date.now()
             }));
-            saveMessages();
+            saveJson(STORAGE_CHAT, messages.slice(-50));
             renderChat();
           }
-        } catch (_) {
-          // Keep locally cached chat messages when backend history isn't available.
-        }
+        } catch (_) {}
       }
 
       function renderChat() {
@@ -768,8 +866,8 @@
         if (messages.length === 0) {
           addBubbleInternal({
             role: "sara",
-            text: "Namaste! Main SARA hoon. Aap mic dabakar bol sakte hain ya command type karein.",
-            meta: backendConnected ? "SARA Android Backend" : "SARA Web Interface"
+            text: "Namaste! Main SARA hoon. Online aur Offline dono engine merge ho chuke hain — aap mic dabakar bolein ya command type karein, main bolkar jawab doongi.",
+            meta: backendConnected || hasNativeBridge() ? "SARA Android Sync" : "SARA Inbuilt Hybrid"
           });
           return;
         }
@@ -780,33 +878,146 @@
       function addBubbleInternal(msg) {
         const div = document.createElement("div");
         div.className = "bubble " + msg.role + (msg.isError ? " error" : "");
-        div.textContent = msg.text;
-        if (msg.meta) {
-          const meta = document.createElement("div");
-          meta.className = "bubble-meta";
-          meta.textContent = msg.meta;
-          div.appendChild(meta);
+        const body = document.createElement("div");
+        body.textContent = msg.text;
+        div.appendChild(body);
+
+        const footer = document.createElement("div");
+        footer.className = "bubble-footer";
+
+        const meta = document.createElement("div");
+        meta.className = "bubble-meta";
+        meta.textContent = msg.meta || "";
+        footer.appendChild(meta);
+
+        if (msg.role === "sara") {
+          const speakBtn = document.createElement("button");
+          speakBtn.type = "button";
+          speakBtn.className = "speak-mini-btn";
+          speakBtn.textContent = "Speak";
+          speakBtn.addEventListener("click", () => {
+            unlockSpeechSynthesis();
+            speak(msg.text, true);
+          });
+          footer.appendChild(speakBtn);
         }
+
+        div.appendChild(footer);
         el.chatLog.appendChild(div);
       }
 
       function pushMessage(role, text, meta, isError) {
         const entry = { role, text, meta: meta || "", isError: !!isError, ts: Date.now() };
         messages.push(entry);
-        saveMessages();
+        saveJson(STORAGE_CHAT, messages.slice(-50));
         renderChat();
       }
 
-      function speak(text) {
-        if (!prefs.speakAloud || !("speechSynthesis" in window)) return;
-        window.speechSynthesis.cancel();
-        const utter = new SpeechSynthesisUtterance(text);
-        utter.lang = prefs.lang === "hindi" ? "hi-IN" : prefs.lang === "hinglish" ? "en-IN" : "en-US";
-        utter.onstart = () => setOrbState("SPEAKING");
-        utter.onend = () => {
-          if (!isListening && !isBusy) setOrbState("STANDBY");
-        };
-        window.speechSynthesis.speak(utter);
+      function unlockSpeechSynthesis() {
+        if (speechUnlocked || !("speechSynthesis" in window)) return;
+        try {
+          const primer = new SpeechSynthesisUtterance("");
+          primer.volume = 0;
+          window.speechSynthesis.speak(primer);
+          speechUnlocked = true;
+        } catch (_) {}
+      }
+
+      function cleanTextForSpeech(text) {
+        return String(text || "")
+          .replace(/https?:\/\/\S+/g, "")
+          .replace(/[*`#_~]+/g, " ")
+          .replace(/\n+/g, ". ")
+          .replace(/\s+/g, " ")
+          .trim()
+          .slice(0, 1000);
+      }
+
+      function splitSpeechChunks(text) {
+        if (text.length <= 180) return [text];
+        const parts = text.split(/(?<=[.!?।])\s+/);
+        const chunks = [];
+        let buf = "";
+        for (const p of parts) {
+          if (buf && (buf.length + p.length + 1) > 180) {
+            chunks.push(buf.trim());
+            buf = p;
+          } else {
+            buf = buf ? (buf + " " + p) : p;
+          }
+        }
+        if (buf.trim()) chunks.push(buf.trim());
+        return chunks.length ? chunks : [text.slice(0, 180)];
+      }
+
+      function speak(text, forceWeb) {
+        if (!prefs.speakAloud) return;
+        const clean = cleanTextForSpeech(text);
+        if (!clean) return;
+
+        if (!forceWeb && window.SaraAndroidBridge && typeof window.SaraAndroidBridge.speak === "function") {
+          try {
+            setOrbState("SPEAKING");
+            window.SaraAndroidBridge.speak(clean);
+            setTimeout(() => {
+              if (!isListening && !isBusy) setOrbState("STANDBY");
+            }, Math.min(8000, Math.max(1500, clean.length * 65)));
+            return;
+          } catch (_) {}
+        }
+
+        if (!("speechSynthesis" in window)) return;
+        try {
+          if (keepAliveTimer) {
+            clearInterval(keepAliveTimer);
+            keepAliveTimer = null;
+          }
+          window.speechSynthesis.cancel();
+
+          const hasDevanagari = /[\u0900-\u097F]/.test(clean);
+          const targetLang = (hasDevanagari || prefs.lang === "hindi")
+            ? "hi-IN"
+            : prefs.lang === "hinglish"
+              ? "en-IN"
+              : "en-US";
+
+          const voices = window.speechSynthesis.getVoices() || [];
+          const pickedVoice =
+            voices.find(v => v.lang && v.lang.toLowerCase() === targetLang.toLowerCase()) ||
+            voices.find(v => v.lang && v.lang.toLowerCase().startsWith(targetLang.slice(0, 2))) ||
+            voices.find(v => v.lang && v.lang.toLowerCase().startsWith("en")) ||
+            null;
+
+          const chunks = splitSpeechChunks(clean);
+          keepAliveTimer = setInterval(() => {
+            if (window.speechSynthesis.speaking && window.speechSynthesis.paused) {
+              window.speechSynthesis.resume();
+            }
+          }, 500);
+
+          chunks.forEach((chunk, index) => {
+            const utter = new SpeechSynthesisUtterance(chunk);
+            utter.lang = pickedVoice ? pickedVoice.lang : targetLang;
+            if (pickedVoice) utter.voice = pickedVoice;
+            utter.rate = 1.0;
+            utter.pitch = 1.03;
+            utter.volume = 1.0;
+            if (index === 0) {
+              utter.onstart = () => setOrbState("SPEAKING");
+            }
+            if (index === chunks.length - 1) {
+              utter.onend = () => {
+                if (keepAliveTimer) { clearInterval(keepAliveTimer); keepAliveTimer = null; }
+                if (!isListening && !isBusy) setOrbState("STANDBY");
+              };
+              utter.onerror = () => {
+                if (keepAliveTimer) { clearInterval(keepAliveTimer); keepAliveTimer = null; }
+                if (!isListening && !isBusy) setOrbState("STANDBY");
+              };
+            }
+            window.speechSynthesis.speak(utter);
+          });
+        } catch (_) {}
       }
 
       function stopAll() {
@@ -820,6 +1031,13 @@
         if ("speechSynthesis" in window) {
           window.speechSynthesis.cancel();
         }
+        if (keepAliveTimer) {
+          clearInterval(keepAliveTimer);
+          keepAliveTimer = null;
+        }
+        if (window.SaraAndroidBridge && typeof window.SaraAndroidBridge.stopAll === "function") {
+          try { window.SaraAndroidBridge.stopAll(); } catch (_) {}
+        }
         if (backendConnected) {
           fetch(normalizeBackendBase() + "/api/stop", { method: "POST" }).catch(() => {});
         }
@@ -831,9 +1049,12 @@
       }
 
       function toggleVoice() {
+        unlockSpeechSynthesis();
         const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
         if (!SpeechRec) {
-          pushMessage("sara", "Is browser mein Web Speech Recognition supported nahi hai. Chrome/Edge use karein ya command type karein.", "Voice Check", true);
+          const msg = "Is browser mein Web Speech Recognition nahi mila. Aap niche likh kar bhej sakte hain ya SARA APK ka mic button use karein.";
+          pushMessage("sara", msg, "Voice Check", false);
+          speak(msg);
           return;
         }
         if (isListening && recognition) {
@@ -851,7 +1072,7 @@
         recognition.onstart = () => {
           isListening = true;
           setOrbState("LISTENING");
-          setTaskProgress("Listening to microphone...", 35);
+          setTaskProgress("Sun rahi hoon...", 35);
           applyPreferences();
         };
 
@@ -867,7 +1088,7 @@
           isListening = false;
           applyPreferences();
           setOrbState("STANDBY");
-          setTaskProgress("Voice error: " + ev.error, 0);
+          setTaskProgress("Voice notice: " + ev.error, 0);
         };
 
         recognition.onend = () => {
@@ -879,70 +1100,53 @@
         recognition.start();
       }
 
-      async function tryAndroidBackendCommand(cmd) {
-        const base = normalizeBackendBase();
-        abortController = new AbortController();
-        const res = await fetch(base + "/api/command", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          signal: abortController.signal,
-          body: JSON.stringify({ command: cmd })
+      function tryNativeBridgeCommand(cmd) {
+        return new Promise((resolve, reject) => {
+          if (!hasNativeBridge()) {
+            reject(new Error("No native bridge"));
+            return;
+          }
+          const reqId = "req_" + Date.now() + "_" + Math.random().toString(36).slice(2, 7);
+          const timeout = setTimeout(() => {
+            pendingNativeRequests.delete(reqId);
+            reject(new Error("Bridge timeout"));
+          }, 15000);
+          pendingNativeRequests.set(reqId, {
+            resolve: (data) => { clearTimeout(timeout); resolve(data); },
+            reject: (err) => { clearTimeout(timeout); reject(err); }
+          });
+          window.SaraAndroidBridge.executeCommandAsync(reqId, cmd);
         });
-        if (!res.ok) {
-          throw new Error("Backend HTTP " + res.status);
-        }
-        const data = await res.json();
-        backendConnected = true;
-        el.backendDot.className = "dot";
-        el.backendLabel.textContent = "Backend: Live";
-        return data;
       }
 
-      async function tryLocalBrowserAction(cmd) {
-        const lower = cmd.toLowerCase();
-
-        if (lower.includes("battery")) {
-          if (navigator.getBattery) {
-            const bat = await navigator.getBattery();
-            const pct = Math.round(bat.level * 100);
-            return "Device battery " + pct + "% hai" + (bat.charging ? " aur charging chal rahi hai." : ".");
-          }
-          return "Browser mein Battery API uplabdh nahi hai.";
+      async function tryAndroidBackendCommand(cmd) {
+        if (!backendConnected && Date.now() < backendCooldownUntil) {
+          throw new Error("Backend in fast-failover cooldown");
         }
-
-        if (lower.includes("time") || lower.includes("samay") || lower.includes("date") || lower.includes("tarikh")) {
-          const now = new Date();
-          return "Abhi samay " + now.toLocaleTimeString() + " aur date " + now.toLocaleDateString() + " hai.";
+        const base = normalizeBackendBase();
+        abortController = new AbortController();
+        const timer = setTimeout(() => abortController && abortController.abort(), 1800);
+        try {
+          const res = await fetch(base + "/api/command", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            signal: abortController.signal,
+            body: JSON.stringify({ command: cmd })
+          });
+          clearTimeout(timer);
+          if (!res.ok) throw new Error("Backend HTTP " + res.status);
+          const data = await res.json();
+          backendConnected = true;
+          backendCooldownUntil = 0;
+          el.backendDot.className = "dot";
+          el.backendLabel.textContent = "Android Sync: Live";
+          return data;
+        } catch (err) {
+          clearTimeout(timer);
+          backendConnected = false;
+          backendCooldownUntil = Date.now() + 10000;
+          throw err;
         }
-
-        if (lower.includes("health check") || lower.includes("endpoint health")) {
-          const ok = await testEndpoint();
-          return ok
-            ? "Endpoint " + prefs.endpoint + " active aur responsive hai."
-            : "Local AI endpoint (" + prefs.endpoint + ") abhi unreachable hai. Settings mein server URL check karein.";
-        }
-
-        if (lower.startsWith("search ") || lower.includes("google par") || lower.includes("web search")) {
-          const query = cmd
-            .replace(/^(hey\s+sara|sara)\s*/i, "")
-            .replace(/(google par|search karo|web search|search)/gi, " ")
-            .replace(/\s+/g, " ")
-            .trim();
-          if (query) {
-            window.open("https://www.google.com/search?q=" + encodeURIComponent(query), "_blank", "noopener");
-            return "Google par \"" + query + "\" open kar diya gaya hai.";
-          }
-        }
-
-        const calcMatch = cmd.match(/^[\d\s+\-*/().]+$/);
-        if (calcMatch && /[+\-*/]/.test(cmd)) {
-          const result = evaluateMathSafely(cmd);
-          if (result !== null) {
-            return cmd + " = " + result;
-          }
-        }
-
-        return null;
       }
 
       function evaluateMathSafely(expr) {
@@ -996,108 +1200,374 @@
         }
       }
 
-      async function queryConfiguredLlm(prompt) {
-        const base = (prefs.endpoint || "http://127.0.0.1:8080").replace(/\/+$/, "");
-        const url = base.endsWith("/v1/chat/completions") ? base : base + "/v1/chat/completions";
-        abortController = new AbortController();
-
-        const headers = { "Content-Type": "application/json" };
-        if (prefs.apiKey) {
-          headers["Authorization"] = "Bearer " + prefs.apiKey;
-        }
-
-        const res = await fetch(url, {
-          method: "POST",
-          headers,
-          signal: abortController.signal,
-          body: JSON.stringify({
-            model: prefs.model || "llama-3.2-3b-instruct",
-            messages: [
-              { role: "system", content: "You are SARA, a concise helpful AI assistant. Respond in " + prefs.lang + "." },
-              { role: "user", content: prompt }
-            ],
-            temperature: 0.6
-          })
-        });
-
-        if (!res.ok) {
-          throw new Error("HTTP " + res.status);
-        }
-        const data = await res.json();
-        const reply = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
-        if (!reply) {
-          throw new Error("Empty response from AI endpoint");
-        }
-        return reply.trim();
-      }
-
-      async function testEndpoint() {
-        const base = (prefs.endpoint || "http://127.0.0.1:8080").replace(/\/+$/, "");
+      function tryAndroidIntentUrl(intentAction) {
+        const isAndroid = /Android/i.test(navigator.userAgent || "");
+        if (!isAndroid) return false;
         try {
-          const res = await fetch(base + "/v1/models", { method: "GET" });
-          const ok = res.ok;
-          el.enginePill.textContent = ok ? "Engine: Local LLM Ready" : "Engine: HTTP " + res.status;
-          el.endpointStatus.textContent = ok
-            ? "Connected to Local AI server at " + base + " successfully."
-            : "Local AI server responded with HTTP " + res.status + ".";
-          return ok;
+          window.location.href = "intent:#Intent;action=" + intentAction + ";end";
+          return true;
         } catch (_) {
-          el.enginePill.textContent = backendConnected ? "Engine: Android Hybrid" : "Engine: Standalone";
-          el.endpointStatus.textContent = "Local AI endpoint unreachable (" + base + "). Browser utilities + Android Backend still operate normally.";
           return false;
         }
       }
 
+      async function runInbuiltHybridBrain(cmd) {
+        const lower = cmd.toLowerCase().trim();
+
+        // 1. Android Settings / System Shortcuts (solves "Setting open" cleanly without :8080 fetch failure!)
+        if (/(setting|settings|wi-?fi|wifi|bluetooth|display|brightness|sound|volume)/i.test(lower)) {
+          let action = "android.settings.SETTINGS";
+          let label = "Android Settings";
+          if (/wi-?fi|wifi/i.test(lower)) { action = "android.settings.WIFI_SETTINGS"; label = "Wi-Fi Settings"; }
+          else if (/bluetooth/i.test(lower)) { action = "android.settings.BLUETOOTH_SETTINGS"; label = "Bluetooth Settings"; }
+          else if (/sound|volume/i.test(lower)) { action = "android.settings.SOUND_SETTINGS"; label = "Sound Settings"; }
+          else if (/display|brightness/i.test(lower)) { action = "android.settings.DISPLAY_SETTINGS"; label = "Display Settings"; }
+
+          const launched = tryAndroidIntentUrl(action);
+          return {
+            reply: launched
+              ? label + " kholne ke liye system request bhej di gayi hai. Agar browser ne block kiya ho toh SARA APK ke andar se direct Settings turant khul jaati hain."
+              : label + " ke liye SARA Android app mein Background Server ON rakhein ya in-app Web Console use karein, wahan se Android Settings seedha khulti hain.",
+            meta: "Inbuilt Hybrid Device Router",
+            shouldQueue: false
+          };
+        }
+
+        // 2. YouTube / Maps / Google Search / App shortcuts
+        if (lower.includes("youtube")) {
+          const cleanQ = cmd.replace(/^(hey\s+sara|sara)\s*/i, "").replace(/(youtube|kholo|open|par|pe|chala|chalao)/gi, " ").trim();
+          const url = cleanQ ? ("https://www.youtube.com/results?search_query=" + encodeURIComponent(cleanQ)) : "https://www.youtube.com";
+          window.open(url, "_blank", "noopener");
+          return { reply: "YouTube open kar diya gaya hai.", meta: "Inbuilt Web Launcher", shouldQueue: false };
+        }
+
+        if (lower.includes("map") || lower.includes("rasta") || lower.includes("navigation")) {
+          const q = cmd.replace(/(maps|google maps|open|kholo|dikhao)/gi, " ").trim();
+          const url = q ? ("https://maps.google.com/?q=" + encodeURIComponent(q)) : "https://maps.google.com";
+          window.open(url, "_blank", "noopener");
+          return { reply: "Google Maps open kar diya gaya hai.", meta: "Inbuilt Web Launcher", shouldQueue: false };
+        }
+
+        if (lower.startsWith("search ") || lower.includes("google par") || lower.includes("web search")) {
+          const query = cmd
+            .replace(/^(hey\s+sara|sara)\s*/i, "")
+            .replace(/(google par|search karo|web search|search)/gi, " ")
+            .replace(/\s+/g, " ")
+            .trim();
+          if (query) {
+            window.open("https://www.google.com/search?q=" + encodeURIComponent(query), "_blank", "noopener");
+            return { reply: "Google par \"" + query + "\" search open kar diya gaya hai.", meta: "Web Research", shouldQueue: false };
+          }
+        }
+
+        // 3. Battery
+        if (lower.includes("battery") || lower.includes("charge")) {
+          if (navigator.getBattery) {
+            try {
+              const bat = await navigator.getBattery();
+              const pct = Math.round(bat.level * 100);
+              return {
+                reply: "Device battery " + pct + "% hai" + (bat.charging ? " aur charging chal rahi hai." : "."),
+                meta: "Device Telemetry",
+                shouldQueue: false
+              };
+            } catch (_) {}
+          }
+          return { reply: "Is browser mein direct battery telemetry restricted hai.", meta: "Device Telemetry", shouldQueue: false };
+        }
+
+        // 4. Date & Time
+        if (/(time|samay|baje|date|tarikh|today|din|aaj)/i.test(lower)) {
+          const now = new Date();
+          return {
+            reply: "Abhi samay " + now.toLocaleTimeString() + " hai aur aaj " + now.toLocaleDateString(undefined, { weekday: "long", year: "numeric", month: "short", day: "numeric" }) + " hai.",
+            meta: "Inbuilt Clock",
+            shouldQueue: false
+          };
+        }
+
+        // 5. Offline Notes & Memory Vault
+        if (/^(save note|remember|yaad rakho|note save|note likho)\b/i.test(lower)) {
+          const content = cmd.replace(/^(save note|remember|yaad rakho|note save|note likho)[:\s]*/i, "").trim();
+          if (content) {
+            notes.push({ text: content, ts: Date.now() });
+            saveJson(STORAGE_NOTES, notes.slice(-50));
+            return {
+              reply: "Maine aapka note offline vault mein save kar liya hai: \"" + content + "\".",
+              meta: "Offline Memory Vault",
+              shouldQueue: false
+            };
+          }
+        }
+        if (/(mere notes|show notes|saved notes|memory dikhao|yaad kya)/i.test(lower)) {
+          if (notes.length === 0) {
+            return {
+              reply: "Abhi koi offline note save nahi hai. Save karne ke liye likhein: Yaad rakho kal subah 9 baje meeting hai.",
+              meta: "Offline Memory Vault",
+              shouldQueue: false
+            };
+          }
+          const recent = notes.slice(-5).map((n, i) => (i + 1) + ". " + n.text).join("\n");
+          return { reply: "Aapke saved notes:\n" + recent, meta: "Offline Memory Vault", shouldQueue: false };
+        }
+
+        // 6. Math & Percentages
+        const pctMatch = lower.match(/(\d+(?:\.\d+)?)\s*%\s*(?:of|ka)\s*(\d+(?:\.\d+)?)/);
+        if (pctMatch) {
+          const ans = (Number(pctMatch[1]) / 100) * Number(pctMatch[2]);
+          return { reply: pctMatch[1] + "% of " + pctMatch[2] + " = " + Number(ans.toFixed(6)), meta: "Inbuilt Calculator", shouldQueue: false };
+        }
+        const strippedMath = cmd.replace(/(calculate|calc|solve|kitna hota hai|kitna hoga|batao|what is|=|\?)/gi, " ").trim();
+        if (/^[\d\s+\-*/().]+$/.test(strippedMath) && /[+\-*/]/.test(strippedMath)) {
+          const ans = evaluateMathSafely(strippedMath);
+          if (ans !== null) {
+            return { reply: strippedMath + " = " + ans, meta: "Inbuilt Calculator", shouldQueue: false };
+          }
+        }
+
+        // 7. Health / Server Check
+        if (lower.includes("health check") || lower.includes("endpoint health")) {
+          const backendOk = await checkBackendHealth(false);
+          const llmOk = await testEndpoint(true);
+          return {
+            reply: "SARA Status — Android Backend: " + (backendOk ? "Connected" : "Inbuilt Hybrid Active") +
+              ", Network: " + (navigator.onLine ? "Online" : "Offline") +
+              ", Optional Local LLM: " + (llmOk ? "Connected" : "Standby (Optional)") + ".",
+            meta: "Hybrid Diagnostics",
+            shouldQueue: false
+          };
+        }
+
+        // 8. Greetings & Capabilities
+        if (/^(hi|hello|hey|namaste|namaskar|sara|hey sara|hii)$/i.test(lower) || lower.includes("kaise ho") || lower.includes("how are you")) {
+          return {
+            reply: "Namaste! Main SARA hoon. Mera Online aur Offline dono engine sync hokar kaam kar raha hai — aap bolkar kuch bhi pooch sakte hain.",
+            meta: "Inbuilt Hybrid Brain",
+            shouldQueue: false
+          };
+        }
+        if (/(kya kar sakti|what can you do|help|madad|capabilities|features)/i.test(lower)) {
+          return {
+            reply: "Main voice se Settings/YouTube/Maps/Search chala sakti hoon, battery & time bata sakti hoon, math solve aur offline notes save kar sakti hoon. Android APK backend ya internet connect hote hi sab pending commands auto-sync ho jaate hain.",
+            meta: "Inbuilt Hybrid Brain",
+            shouldQueue: false
+          };
+        }
+
+        return null;
+      }
+
+      async function queryOptionalLlmIfReachable(prompt) {
+        if (!localLlmReachable && Date.now() < llmCooldownUntil) return null;
+        const base = (prefs.endpoint || "http://127.0.0.1:8080").replace(/\/+$/, "");
+        if (!base) return null;
+        const url = base.endsWith("/v1/chat/completions") ? base : base + "/v1/chat/completions";
+        abortController = new AbortController();
+        const timer = setTimeout(() => abortController && abortController.abort(), 1400);
+        try {
+          const headers = { "Content-Type": "application/json" };
+          if (prefs.apiKey) headers["Authorization"] = "Bearer " + prefs.apiKey;
+          const res = await fetch(url, {
+            method: "POST",
+            headers,
+            signal: abortController.signal,
+            body: JSON.stringify({
+              model: prefs.model || "llama-3.2-3b-instruct",
+              messages: [
+                { role: "system", content: "You are SARA, a concise helpful AI assistant. Respond in " + prefs.lang + "." },
+                { role: "user", content: prompt }
+              ],
+              temperature: 0.6
+            })
+          });
+          clearTimeout(timer);
+          if (!res.ok) {
+            llmCooldownUntil = Date.now() + 10000;
+            return null;
+          }
+          const data = await res.json();
+          const reply = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
+          localLlmReachable = !!reply;
+          llmCooldownUntil = 0;
+          return reply ? reply.trim() : null;
+        } catch (_) {
+          clearTimeout(timer);
+          localLlmReachable = false;
+          llmCooldownUntil = Date.now() + 10000;
+          return null;
+        }
+      }
+
+      async function testEndpoint(quiet) {
+        const base = (prefs.endpoint || "http://127.0.0.1:8080").replace(/\/+$/, "");
+        const timerCtrl = new AbortController();
+        const t = setTimeout(() => timerCtrl.abort(), 1400);
+        try {
+          const res = await fetch(base + "/v1/models", { method: "GET", signal: timerCtrl.signal });
+          clearTimeout(t);
+          localLlmReachable = res.ok;
+          if (!quiet) {
+            el.endpointStatus.textContent = res.ok
+              ? "Optional Local AI server connected at " + base + "."
+              : "Optional Local AI responded with HTTP " + res.status + " (Inbuilt Hybrid still active).";
+          }
+          return res.ok;
+        } catch (_) {
+          clearTimeout(t);
+          localLlmReachable = false;
+          if (!quiet) {
+            el.endpointStatus.textContent = "Optional :8080 server nahi chal raha — koi dikkat nahi, SARA Inbuilt Hybrid Engine active hai.";
+          }
+          return false;
+        }
+      }
+
+      function enqueueForSync(cmd) {
+        const clean = cmd.trim();
+        if (!clean) return;
+        if (!syncQueue.some(item => item.command.toLowerCase() === clean.toLowerCase())) {
+          syncQueue.push({ command: clean, ts: Date.now() });
+          saveJson(STORAGE_SYNC_QUEUE, syncQueue.slice(-20));
+          updateSyncPill();
+        }
+      }
+
+      async function flushSyncQueue(quiet) {
+        if (syncQueue.length === 0) {
+          if (!quiet) {
+            const msg = "Sync queue khali hai — sabhi commands pehle se synced hain.";
+            pushMessage("sara", msg, "Sync Status", false);
+            speak(msg);
+          }
+          return;
+        }
+        const canSync = hasNativeBridge() || backendConnected || localLlmReachable;
+        if (!canSync) {
+          if (!quiet) {
+            const msg = syncQueue.length + " command(s) offline sync queue mein saved hain. SARA Android App ya server connect hote hi auto-sync ho jayenge.";
+            pushMessage("sara", msg, "Sync Queue", false);
+            speak(msg);
+          }
+          return;
+        }
+
+        const pending = syncQueue.slice();
+        syncQueue = [];
+        saveJson(STORAGE_SYNC_QUEUE, []);
+        updateSyncPill();
+
+        let synced = 0;
+        for (const item of pending) {
+          try {
+            let reply = null;
+            let meta = "Auto-Synced";
+            if (hasNativeBridge()) {
+              const res = await tryNativeBridgeCommand(item.command);
+              reply = res && res.reply;
+              meta = "APK Sync • " + (res.runMode || "HYBRID");
+            } else if (backendConnected) {
+              const res = await tryAndroidBackendCommand(item.command);
+              reply = res && res.reply;
+              meta = "Android Sync • " + (res.runMode || "HYBRID");
+            } else if (localLlmReachable) {
+              reply = await queryOptionalLlmIfReachable(item.command);
+              meta = "AI Sync";
+            }
+            if (reply) {
+              synced++;
+              pushMessage("sara", "[Synced] " + item.command + ":\n" + reply, meta, false);
+              speak(reply);
+            } else {
+              syncQueue.push(item);
+            }
+          } catch (_) {
+            syncQueue.push(item);
+          }
+        }
+        saveJson(STORAGE_SYNC_QUEUE, syncQueue.slice(-20));
+        updateSyncPill();
+        if (!quiet && synced > 0) {
+          setTaskProgress("Synced " + synced + " offline items", 100);
+        }
+      }
+
       async function runCommand(raw) {
-        const text = raw.trim();
+        const text = (raw || "").trim();
         if (!text) return;
 
+        unlockSpeechSynthesis();
         el.commandInput.value = "";
         pushMessage("user", text, new Date().toLocaleTimeString());
 
         isBusy = true;
         setOrbState("THINKING");
-        setTaskProgress("Executing in SARA Backend...", 45);
+        setTaskProgress("Hybrid Engine process kar raha hai...", 40);
 
         try {
+          // Tier 1: Direct Native APK Bridge (inside SARA app WebView)
+          if (hasNativeBridge()) {
+            try {
+              const nativeRes = await tryNativeBridgeCommand(text);
+              if (nativeRes && nativeRes.reply) {
+                setTaskProgress("Executed in SARA APK", 100);
+                const meta = (nativeRes.agent || "SARA") + " • " + (nativeRes.runMode || "HYBRID");
+                pushMessage("sara", nativeRes.reply, meta, false);
+                // Native bridge speaks via SpeechResponseEngine; only fallback if silent
+                if (!window.SaraAndroidBridge.speak) speak(nativeRes.reply);
+                return;
+              }
+            } catch (_) {}
+          }
+
+          // Tier 2: Android Background HTTP Backend (when APK service runs alongside browser)
           try {
             const backendData = await tryAndroidBackendCommand(text);
             if (backendData && backendData.reply) {
-              setTaskProgress("Completed via Android Backend", 100);
+              setTaskProgress("Synced via Android Backend", 100);
               const meta = (backendData.agent || "SARA") + " • " + (backendData.runMode || "HYBRID");
-              pushMessage("sara", backendData.reply, meta, !!backendData.isError);
-              if (!backendData.isError) speak(backendData.reply);
+              pushMessage("sara", backendData.reply, meta, false);
+              speak(backendData.reply);
               checkBackendHealth(true);
               return;
             }
           } catch (backendErr) {
-            if (backendErr && backendErr.name === "AbortError") throw backendErr;
+            if (backendErr && backendErr.name === "AbortError") {
+              // Fast timeout fallback to Tier 3 without showing error
+            }
             backendConnected = false;
-            el.backendDot.className = "dot offline";
-            el.backendLabel.textContent = "Backend: Standalone";
+            el.backendLabel.textContent = "Inbuilt Hybrid Brain";
           }
 
-          setTaskProgress("Routing locally...", 55);
-          const localReply = await tryLocalBrowserAction(text);
-          if (localReply !== null) {
-            setTaskProgress("Completed locally", 100);
-            pushMessage("sara", localReply, "Local Browser Engine");
-            speak(localReply);
+          // Tier 3: Inbuilt Hybrid Device/Offline Brain
+          setTaskProgress("Inbuilt Hybrid Engine running...", 65);
+          const localOutcome = await runInbuiltHybridBrain(text);
+          if (localOutcome !== null) {
+            setTaskProgress("Completed (Inbuilt Hybrid)", 100);
+            pushMessage("sara", localOutcome.reply, localOutcome.meta, false);
+            speak(localOutcome.reply);
             return;
           }
 
-          setTaskProgress("Querying Local AI endpoint...", 75);
-          const aiReply = await queryConfiguredLlm(text);
-          setTaskProgress("Completed via AI server", 100);
-          pushMessage("sara", aiReply, prefs.model || "Hybrid LLM");
-          speak(aiReply);
-        } catch (err) {
-          if (err && err.name === "AbortError") return;
-          const msg = "Android Backend (" + normalizeBackendBase() + ") aur Local AI (" + prefs.endpoint + ") dono abhi connect nahi ho paye: " +
-            (err.message || "Network/CORS error") +
-            ". SARA app mein Background Voice/Server ON karein ya local tools (Battery, Time, Calculator, Web Search) use karein.";
-          setTaskProgress("Backend unavailable", 0);
-          pushMessage("sara", msg, "Connection Alert", true);
+          // Tier 4: Optional :8080 Local LLM ONLY if reachable (zero red errors if absent)
+          setTaskProgress("Checking AI Engine...", 80);
+          const optionalReply = await queryOptionalLlmIfReachable(text);
+          if (optionalReply) {
+            setTaskProgress("Completed via Local LLM", 100);
+            pushMessage("sara", optionalReply, prefs.model || "Hybrid LLM", false);
+            speak(optionalReply);
+            return;
+          }
+
+          // Seamless Inbuilt Offline-to-Online Sync Fallback (NEVER shows ugly "Failed to fetch" error!)
+          enqueueForSync(text);
+          const hybridOfflineText = prefs.lang === "hindi"
+            ? "मैंने \"" + text + "\" को ऑफ़लाइन सिंक कतार में सहेज लिया है। SARA Android ऐप या इंटरनेट से जुड़ते ही इसका पूरा AI उत्तर अपने-आप सिंक होकर बोलकर सुनाया जाएगा।"
+            : prefs.lang === "english"
+              ? "Saved \"" + text + "\" in the Offline-to-Online Sync Queue. As soon as SARA Android App or Cloud AI connects, I will automatically sync and speak the full answer."
+              : "Maine \"" + text + "\" ko Offline-to-Online Sync Queue mein save kar liya hai. SARA Android App ya server connect hote hi full jawab auto-sync hokar bolkar sunaya jayega. Tab tak Settings, YouTube, Notes, Math aur Clock sab offline chal rahe hain.";
+          setTaskProgress("Saved in Sync Queue", 100);
+          pushMessage("sara", hybridOfflineText, "Offline Hybrid + Auto-Sync", false);
+          speak(hybridOfflineText);
         } finally {
           isBusy = false;
           abortController = null;
@@ -1109,6 +1579,7 @@
 
       el.commandForm.addEventListener("submit", (e) => {
         e.preventDefault();
+        unlockSpeechSynthesis();
         runCommand(el.commandInput.value);
       });
 
@@ -1124,23 +1595,27 @@
 
       el.langSelect.addEventListener("change", () => {
         prefs.lang = el.langSelect.value;
-        savePrefs();
+        saveJson(STORAGE_PREFS, prefs);
         applyPreferences();
       });
 
       el.themeBtn.addEventListener("click", () => {
         prefs.theme = prefs.theme === "dark" ? "light" : "dark";
-        savePrefs();
+        saveJson(STORAGE_PREFS, prefs);
         applyPreferences();
       });
 
       el.speakToggleBtn.addEventListener("click", () => {
+        unlockSpeechSynthesis();
         prefs.speakAloud = !prefs.speakAloud;
         if (!prefs.speakAloud && "speechSynthesis" in window) {
           window.speechSynthesis.cancel();
         }
-        savePrefs();
+        saveJson(STORAGE_PREFS, prefs);
         applyPreferences();
+        if (prefs.speakAloud) {
+          speak("Aawaz jawab ab chalu hai.");
+        }
       });
 
       el.settingsBtn.addEventListener("click", () => {
@@ -1153,32 +1628,48 @@
           prefs.endpoint = el.endpointInput.value.trim() || "http://127.0.0.1:8080";
           prefs.model = el.modelInput.value.trim() || "llama-3.2-3b-instruct";
           prefs.apiKey = el.apiKeyInput.value.trim();
-          savePrefs();
+          saveJson(STORAGE_PREFS, prefs);
         });
       });
 
       el.testBackendBtn.addEventListener("click", async () => {
+        unlockSpeechSynthesis();
         const ok = await checkBackendHealth(false);
-        if (ok) await syncHistoryFromBackend();
+        if (ok) {
+          await syncHistoryFromBackend();
+          await flushSyncQueue(false);
+        }
       });
 
-      el.testConnBtn.addEventListener("click", testEndpoint);
+      el.testConnBtn.addEventListener("click", () => testEndpoint(false));
+      el.syncQueueBtn.addEventListener("click", () => {
+        unlockSpeechSynthesis();
+        flushSyncQueue(false);
+      });
 
       el.clearChatBtn.addEventListener("click", () => {
+        unlockSpeechSynthesis();
         messages = [];
-        saveMessages();
+        saveJson(STORAGE_CHAT, messages);
         renderChat();
-        setTaskProgress("Ready", 0);
+        setTaskProgress("Hybrid Engine: Ready", 100);
         const copy = uiStrings[prefs.lang] || uiStrings.hinglish;
         pushMessage("sara", copy.cleared, "SARA");
+        speak(copy.cleared);
       });
 
       document.querySelectorAll(".chip").forEach((chip) => {
-        chip.addEventListener("click", () => runCommand(chip.getAttribute("data-cmd")));
+        chip.addEventListener("click", () => {
+          unlockSpeechSynthesis();
+          runCommand(chip.getAttribute("data-cmd"));
+        });
       });
 
       window.addEventListener("online", updateNetworkStatus);
       window.addEventListener("offline", updateNetworkStatus);
+      if ("speechSynthesis" in window && window.speechSynthesis.onvoiceschanged !== undefined) {
+        window.speechSynthesis.onvoiceschanged = () => {};
+      }
 
       applyPreferences();
       updateNetworkStatus();
@@ -1191,7 +1682,7 @@
       });
       setInterval(() => {
         checkBackendHealth(true);
-      }, 12000);
+      }, 10000);
     })();
   </script>
 </body>

@@ -3,8 +3,19 @@ package com.example.core.engine
 import com.example.capture.ScreenCaptureManager
 import com.example.core.model.AgentId
 
+enum class CameraVisionSubAction {
+    OPEN_LIVE,
+    OPEN_FRONT,
+    OPEN_BACK,
+    START_BACKGROUND,
+    SWITCH_LENS,
+    STOP_CAMERA,
+    ASK_SCENE,
+}
+
 enum class CommandIntentType {
     SCREENSHOT,
+    CAMERA_VISION,
     PHONE_CONTROL,
     MEMORY_SAVE,
     MEMORY_QUERY,
@@ -26,6 +37,7 @@ data class ClassifiedCommand(
     val suggestedAgent: AgentId,
     val memorySaveDraft: String? = null,
     val webSearchQuery: String? = null,
+    val cameraVisionSubAction: CameraVisionSubAction? = null,
 )
 
 class CommandClassifier(
@@ -44,6 +56,16 @@ class CommandClassifier(
                 rawCommand = trimmed,
                 intentType = CommandIntentType.SCREENSHOT,
                 suggestedAgent = AgentId.VISION,
+            )
+        }
+
+        // 1b. SARA Inbuilt AI Camera & Live Vision intent (Front, Back, Background, Visual Q&A)
+        classifyCameraVision(lower)?.let { subAction ->
+            return ClassifiedCommand(
+                rawCommand = trimmed,
+                intentType = CommandIntentType.CAMERA_VISION,
+                suggestedAgent = AgentId.VISION,
+                cameraVisionSubAction = subAction,
             )
         }
 
@@ -284,6 +306,64 @@ class CommandClassifier(
             "khud ko repair",
             "auto fix",
         ).any { lower.contains(it) }
+    }
+
+    private fun classifyCameraVision(lower: String): CameraVisionSubAction? {
+        if (lower.contains("system camera") || lower.contains("phone camera app")) {
+            return null
+        }
+
+        val mentionsCamera = lower.contains("camera") || lower.contains("camra")
+        val wantsStop = lower.contains("band") || lower.contains("stop") || lower.contains("off") || lower.contains("close")
+        if (mentionsCamera && wantsStop) {
+            return CameraVisionSubAction.STOP_CAMERA
+        }
+
+        val wantsSwitch = lower.contains("switch") || lower.contains("palto") || lower.contains("change") || lower.contains("flip")
+        if (mentionsCamera && wantsSwitch) {
+            return CameraVisionSubAction.SWITCH_LENS
+        }
+
+        if (lower.contains("background camera") || (mentionsCamera && lower.contains("background"))) {
+            return CameraVisionSubAction.START_BACKGROUND
+        }
+
+        val wantsOpen = lower.contains("on") || lower.contains("chalu") || lower.contains("kholo") ||
+            lower.contains("khol") || lower.contains("open") || lower.contains("start") || lower.contains("launch")
+        if (lower.contains("front camera") || lower.contains("selfie camera")) {
+            return if (lower.contains("kya") || lower.contains("batao") || lower.contains("dekh") || lower.contains("what")) {
+                CameraVisionSubAction.ASK_SCENE
+            } else {
+                CameraVisionSubAction.OPEN_FRONT
+            }
+        }
+        if (lower.contains("back camera") || lower.contains("rear camera")) {
+            return if (lower.contains("kya") || lower.contains("batao") || lower.contains("dekh") || lower.contains("what")) {
+                CameraVisionSubAction.ASK_SCENE
+            } else {
+                CameraVisionSubAction.OPEN_BACK
+            }
+        }
+
+        if (lower.contains("mere saamne") || lower.contains("saamne kya") || lower.contains("samne kya") ||
+            lower.contains("kya dikh raha") || lower.contains("kya dikhai") || lower.contains("camera mein kya") ||
+            lower.contains("camera me kya") || lower.contains("is mobile ki jaankari") || lower.contains("is phone ki jaankari") ||
+            lower.contains("yahan kya likha") || lower.contains("kya likha hai") || lower.contains("translate this") ||
+            lower.contains("what is in front") || lower.contains("what do you see") || lower.contains("scan document") ||
+            lower.contains("read this text")
+        ) {
+            return CameraVisionSubAction.ASK_SCENE
+        }
+
+        val wantsPhotoClick = lower.contains("photo") || lower.contains("pic") || lower.contains("tasveer") ||
+            lower.contains("shutter") || lower.contains("khich") || lower.contains("kheech") || lower.contains("click")
+        if ((mentionsCamera || lower.contains("ai vision") || lower.contains("camera vision")) &&
+            wantsOpen && !wantsPhotoClick
+        ) {
+            return CameraVisionSubAction.OPEN_LIVE
+        }
+
+        return null
     }
 
     private fun isScreenshotFallback(lower: String): Boolean {

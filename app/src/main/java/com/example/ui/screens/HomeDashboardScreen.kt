@@ -7,6 +7,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -27,6 +29,7 @@ import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BatteryChargingFull
+import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.HealthAndSafety
@@ -42,6 +45,8 @@ import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material.icons.filled.Web
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
@@ -77,8 +82,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.cloud.CloudSyncState
 import com.example.core.automation.StepStatus
 import com.example.core.model.AssistantState
+import com.example.core.model.EffectiveRunMode
 import com.example.ui.components.LiveListeningWaveform
 import com.example.ui.components.LiveTaskPanel
 import com.example.ui.components.SaraGlassCard
@@ -96,6 +103,7 @@ import com.example.ui.theme.SaraTextMuted
 import com.example.ui.theme.SaraTextSecondary
 import com.example.ui.theme.SaraViolet
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HomeDashboardScreen(
     uiState: MainUiState,
@@ -123,6 +131,11 @@ fun HomeDashboardScreen(
     onResumeLiveTask: () -> Unit = {},
     onApproveTaskStep: () -> Unit = {},
     onRejectTaskStep: () -> Unit = {},
+    onOpenWebConsole: () -> Unit = {},
+    onSpeakLatestResponse: () -> Unit = {},
+    onOpenCameraVision: () -> Unit = {},
+    onSyncNow: () -> Unit = {},
+    onSignInGoogle: () -> Unit = {},
 ) {
     val orbState = uiState.assistantState.toOrbState(hasError = uiState.lastCommandError)
     val audioLevel = uiState.audioLevel
@@ -167,85 +180,110 @@ fun HomeDashboardScreen(
                     ),
                 )
 
-                Box {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(
-                        onClick = { showMenu = true },
+                        onClick = onOpenCameraVision,
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
-                            .testTag("home_menu_button"),
+                            .testTag("home_camera_vision_button"),
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.MoreVert,
-                            contentDescription = "Options and Settings",
-                            tint = SaraCyan,
+                            imageVector = Icons.Filled.CameraAlt,
+                            contentDescription = "Open SARA AI Camera Vision",
+                            tint = if (uiState.isCameraActive || uiState.isBackgroundCameraActive) SaraEmerald else SaraCyan,
                         )
                     }
 
-                    DropdownMenu(
-                        expanded = showMenu,
-                        onDismissRequest = { showMenu = false },
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text("New Chat / Clear Screen") },
-                            leadingIcon = { Icon(Icons.Filled.AddComment, contentDescription = null) },
-                            onClick = { showMenu = false; onNewChat() },
-                        )
-                        HorizontalDivider(color = SaraOutline.copy(alpha = 0.5f))
-                        DropdownMenuItem(
-                            text = { Text("App Settings") },
-                            leadingIcon = { Icon(Icons.Filled.Settings, contentDescription = null) },
-                            onClick = { showMenu = false; onOpenSettings() },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Live Automation Control") },
-                            leadingIcon = { Icon(Icons.Filled.SmartToy, contentDescription = null) },
-                            onClick = { showMenu = false; onOpenLiveControl() },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Personal Memory Vault") },
-                            leadingIcon = { Icon(Icons.Filled.Memory, contentDescription = null) },
-                            onClick = { showMenu = false; onOpenMemory() },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Task History") },
-                            leadingIcon = { Icon(Icons.Filled.History, contentDescription = null) },
-                            onClick = { showMenu = false; onOpenTaskHistory() },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("AI Agents Dashboard") },
-                            leadingIcon = { Icon(Icons.Filled.Psychology, contentDescription = null) },
-                            onClick = { showMenu = false; onOpenAgents() },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("AI Provider & Voice") },
-                            leadingIcon = { Icon(Icons.Filled.Hub, contentDescription = null) },
-                            onClick = { showMenu = false; onOpenAiProviderSettings() },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Permissions Dashboard") },
-                            leadingIcon = { Icon(Icons.Filled.AdminPanelSettings, contentDescription = null) },
-                            onClick = { showMenu = false; onOpenPermissions() },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Privacy & Security") },
-                            leadingIcon = { Icon(Icons.Filled.Security, contentDescription = null) },
-                            onClick = { showMenu = false; onOpenPrivacySecurity() },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Diagnostics & Self-Heal") },
-                            leadingIcon = { Icon(Icons.Filled.HealthAndSafety, contentDescription = null) },
-                            onClick = { showMenu = false; onOpenDiagnostics() },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Battery Optimization") },
-                            leadingIcon = { Icon(Icons.Filled.BatteryChargingFull, contentDescription = null) },
-                            onClick = { showMenu = false; onOpenBatteryOptimization() },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Screenshot Gallery") },
-                            leadingIcon = { Icon(Icons.Filled.Screenshot, contentDescription = null) },
-                            onClick = { showMenu = false; onOpenScreenshotViewer() },
-                        )
+                    Box {
+                        IconButton(
+                            onClick = { showMenu = true },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("home_menu_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.MoreVert,
+                                contentDescription = "Options and Settings",
+                                tint = SaraCyan,
+                            )
+                        }
+
+                        DropdownMenu(
+                            expanded = showMenu,
+                            onDismissRequest = { showMenu = false },
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("New Chat / Clear Screen") },
+                                leadingIcon = { Icon(Icons.Filled.AddComment, contentDescription = null) },
+                                onClick = { showMenu = false; onNewChat() },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("AI Camera Vision (Front & Back)") },
+                                leadingIcon = { Icon(Icons.Filled.CameraAlt, contentDescription = null) },
+                                onClick = { showMenu = false; onOpenCameraVision() },
+                            )
+                            HorizontalDivider(color = SaraOutline.copy(alpha = 0.5f))
+                            DropdownMenuItem(
+                                text = { Text("App Settings") },
+                                leadingIcon = { Icon(Icons.Filled.Settings, contentDescription = null) },
+                                onClick = { showMenu = false; onOpenSettings() },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Live Automation Control") },
+                                leadingIcon = { Icon(Icons.Filled.SmartToy, contentDescription = null) },
+                                onClick = { showMenu = false; onOpenLiveControl() },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Personal Memory Vault") },
+                                leadingIcon = { Icon(Icons.Filled.Memory, contentDescription = null) },
+                                onClick = { showMenu = false; onOpenMemory() },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Task History") },
+                                leadingIcon = { Icon(Icons.Filled.History, contentDescription = null) },
+                                onClick = { showMenu = false; onOpenTaskHistory() },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("AI Agents Dashboard") },
+                                leadingIcon = { Icon(Icons.Filled.Psychology, contentDescription = null) },
+                                onClick = { showMenu = false; onOpenAgents() },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("AI Provider & Voice") },
+                                leadingIcon = { Icon(Icons.Filled.Hub, contentDescription = null) },
+                                onClick = { showMenu = false; onOpenAiProviderSettings() },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Permissions Dashboard") },
+                                leadingIcon = { Icon(Icons.Filled.AdminPanelSettings, contentDescription = null) },
+                                onClick = { showMenu = false; onOpenPermissions() },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Privacy & Security") },
+                                leadingIcon = { Icon(Icons.Filled.Security, contentDescription = null) },
+                                onClick = { showMenu = false; onOpenPrivacySecurity() },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Diagnostics & Self-Heal") },
+                                leadingIcon = { Icon(Icons.Filled.HealthAndSafety, contentDescription = null) },
+                                onClick = { showMenu = false; onOpenDiagnostics() },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Battery Optimization") },
+                                leadingIcon = { Icon(Icons.Filled.BatteryChargingFull, contentDescription = null) },
+                                onClick = { showMenu = false; onOpenBatteryOptimization() },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Screenshot Gallery") },
+                                leadingIcon = { Icon(Icons.Filled.Screenshot, contentDescription = null) },
+                                onClick = { showMenu = false; onOpenScreenshotViewer() },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Hybrid Web Console") },
+                                leadingIcon = { Icon(Icons.Filled.Web, contentDescription = null) },
+                                onClick = { showMenu = false; onOpenWebConsole() },
+                            )
+                        }
                     }
                 }
             }
@@ -286,25 +324,85 @@ fun HomeDashboardScreen(
                     modifier = Modifier.testTag("assistant_state_label"),
                 )
 
-                val isSystemVoiceReady = uiState.overlayState.isAccessibilityConnected ||
-                    uiState.serviceHealth.serviceState == com.example.services.BackgroundServiceState.RUNNING_LISTENING
-                if (isSystemVoiceReady) {
-                    Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(8.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    val isOnlineMode = uiState.effectiveRunMode == EffectiveRunMode.ONLINE
+                    val serverLabel = if (uiState.backgroundServerState.isRunning) {
+                        "Server :${uiState.backgroundServerState.port} • ${uiState.effectiveRunMode.badge}"
+                    } else {
+                        "Hybrid ${uiState.effectiveRunMode.badge}"
+                    }
                     Surface(
-                        onClick = onOpenLiveControl,
+                        onClick = onOpenAiProviderSettings,
                         shape = RoundedCornerShape(20.dp),
                         color = SaraSurfaceElevated,
-                        border = BorderStroke(1.dp, SaraEmerald.copy(alpha = 0.55f)),
+                        border = BorderStroke(
+                            1.dp,
+                            (if (isOnlineMode) SaraEmerald else SaraAmber).copy(alpha = 0.55f),
+                        ),
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
-                            .testTag("home_voice_control_badge"),
+                            .testTag("home_server_status_badge"),
                     ) {
                         Text(
-                            text = "Voice Control Ready • ${uiState.deviceCapabilities.formFactor.label}",
+                            text = serverLabel,
                             style = MaterialTheme.typography.labelSmall,
-                            color = SaraEmerald,
+                            color = if (isOnlineMode) SaraEmerald else SaraAmber,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                         )
+                    }
+
+                    val cloudSignedIn = uiState.cloudUser != null
+                    val cloudLabel = when (val sync = uiState.cloudSyncState) {
+                        is CloudSyncState.SignedOut -> "Cloud Sync: Sign In"
+                        is CloudSyncState.Syncing -> "Cloud Syncing..."
+                        is CloudSyncState.Active -> "Cloud Synced (${sync.syncedMemories})"
+                        is CloudSyncState.OfflineCached -> "Offline Cached (${sync.syncedMemories})"
+                        is CloudSyncState.Error -> "Sync Retry"
+                    }
+                    Surface(
+                        onClick = if (cloudSignedIn) onSyncNow else onSignInGoogle,
+                        shape = RoundedCornerShape(20.dp),
+                        color = SaraSurfaceElevated,
+                        border = BorderStroke(
+                            1.dp,
+                            (if (cloudSignedIn) SaraCyan else SaraViolet).copy(alpha = 0.55f),
+                        ),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("home_cloud_sync_badge"),
+                    ) {
+                        Text(
+                            text = cloudLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (cloudSignedIn) SaraCyan else SaraViolet,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        )
+                    }
+
+                    val isSystemVoiceReady = uiState.overlayState.isAccessibilityConnected ||
+                        uiState.serviceHealth.serviceState == com.example.services.BackgroundServiceState.RUNNING_LISTENING
+                    if (isSystemVoiceReady) {
+                        Surface(
+                            onClick = onOpenLiveControl,
+                            shape = RoundedCornerShape(20.dp),
+                            color = SaraSurfaceElevated,
+                            border = BorderStroke(1.dp, SaraEmerald.copy(alpha = 0.55f)),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("home_voice_control_badge"),
+                        ) {
+                            Text(
+                                text = "Voice Control Ready • ${uiState.deviceCapabilities.formFactor.label}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SaraEmerald,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            )
+                        }
                     }
                 }
 
@@ -363,17 +461,40 @@ fun HomeDashboardScreen(
                                         style = MaterialTheme.typography.labelMedium,
                                         color = SaraCyan,
                                     )
+                                    if (uiState.lastResponseLatencyMs > 0L) {
+                                        Text(
+                                            text = "• ${uiState.lastResponseLatencyMs}ms • ${uiState.effectiveRunMode.badge}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = SaraEmerald,
+                                            modifier = Modifier.testTag("response_latency_badge"),
+                                        )
+                                    }
                                 }
-                                IconButton(
-                                    onClick = onNewChat,
-                                    modifier = Modifier.minimumInteractiveComponentSize(),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Close,
-                                        contentDescription = "Clear response",
-                                        tint = SaraTextMuted,
-                                        modifier = Modifier.size(18.dp),
-                                    )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    IconButton(
+                                        onClick = onSpeakLatestResponse,
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("speak_latest_response_button"),
+                                    ) {
+                                        Icon(
+                                            imageVector = if (uiState.voiceStatus.isSpeaking) Icons.Filled.Stop else Icons.Filled.VolumeUp,
+                                            contentDescription = if (uiState.voiceStatus.isSpeaking) "Stop speaking" else "Speak response aloud",
+                                            tint = SaraCyan,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = onNewChat,
+                                        modifier = Modifier.minimumInteractiveComponentSize(),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Close,
+                                            contentDescription = "Clear response",
+                                            tint = SaraTextMuted,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
                                 }
                             }
                             Text(

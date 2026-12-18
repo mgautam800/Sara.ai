@@ -31,8 +31,10 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.RecordVoiceOver
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.StopCircle
 import androidx.compose.material.icons.filled.Warning
@@ -65,6 +67,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.example.R
+import com.example.cloud.CloudSyncState
 import com.example.core.model.EffectiveRunMode
 import com.example.core.model.LanguageMode
 import com.example.core.model.OperatingMode
@@ -95,6 +98,11 @@ fun AiProviderSettingsScreen(
     onSaveLocalAiConfig: (String, String, Boolean) -> Unit = { _, _, _ -> },
     onTestLocalAiServer: () -> Unit = {},
     onToggleBackgroundServer: (Boolean) -> Unit = {},
+    onOpenWebConsole: () -> Unit = {},
+    onSignInGoogle: () -> Unit = {},
+    onSignOutGoogle: () -> Unit = {},
+    onSyncNowToCloud: () -> Unit = {},
+    onRestartBackgroundServer: () -> Unit = {},
 ) {
     BackHandler(onBack = onBack)
     val context = LocalContext.current
@@ -139,6 +147,103 @@ fun AiProviderSettingsScreen(
             }
         }
 
+        val cloudUser = uiState.cloudUser
+        SaraGlassCard(borderColor = if (cloudUser != null) SaraCyan else SaraViolet.copy(alpha = 0.7f)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.CloudSync,
+                    contentDescription = null,
+                    tint = if (cloudUser != null) SaraCyan else SaraViolet,
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Firebase Cloud Sync & Google Auth",
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    Text(
+                        text = if (cloudUser != null) {
+                            "${cloudUser.displayName} (${cloudUser.email.ifBlank { cloudUser.uid }})"
+                        } else {
+                            "Signed out — Local Room & Offline Queue active"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (cloudUser != null) SaraEmerald else SaraTextSecondary,
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            val syncDescription = when (val sync = uiState.cloudSyncState) {
+                is CloudSyncState.SignedOut ->
+                    "Online & offline seamlessly synced via Firestore persistent cache once you sign in."
+                is CloudSyncState.Syncing ->
+                    "Syncing profile, memories & sessions with Cloud Firestore..."
+                is CloudSyncState.Active ->
+                    "Synced live (${sync.syncedMemories} memories, ${sync.syncedConversations} conversations)"
+                is CloudSyncState.OfflineCached ->
+                    "Offline cache active (${sync.syncedMemories} memories cached) — auto-syncs on reconnect"
+                is CloudSyncState.Error -> sync.message
+            }
+            Text(
+                text = syncDescription,
+                style = MaterialTheme.typography.bodySmall,
+                color = SaraTextSecondary,
+            )
+            uiState.cloudAuthError?.takeIf { it.isNotBlank() }?.let { err ->
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = err,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = SaraAmber,
+                )
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            if (cloudUser == null) {
+                Button(
+                    onClick = onSignInGoogle,
+                    enabled = !uiState.isSigningInWithGoogle,
+                    colors = ButtonDefaults.buttonColors(containerColor = SaraCyan),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("cloud_google_signin_btn"),
+                ) {
+                    Text(
+                        text = if (uiState.isSigningInWithGoogle) "Connecting Google..." else "Sign in with Google",
+                        color = Color.Black,
+                    )
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Button(
+                        onClick = onSyncNowToCloud,
+                        colors = ButtonDefaults.buttonColors(containerColor = SaraCyan),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("cloud_sync_now_btn"),
+                    ) {
+                        Text("Sync Now", color = Color.Black)
+                    }
+                    OutlinedButton(
+                        onClick = onSignOutGoogle,
+                        border = BorderStroke(1.dp, SaraAmber.copy(alpha = 0.7f)),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("cloud_signout_btn"),
+                    ) {
+                        Text("Sign Out", color = SaraAmber)
+                    }
+                }
+            }
+        }
+
         SaraGlassCard(borderColor = if (serverRunning) SaraCyan else SaraAmber) {
             Text(
                 text = "SARA Background HTTP Backend",
@@ -161,8 +266,19 @@ fun AiProviderSettingsScreen(
                 style = MaterialTheme.typography.bodySmall,
                 color = if (serverRunning) SaraEmerald else SaraTextSecondary,
             )
+            Spacer(modifier = Modifier.height(10.dp))
+            Button(
+                onClick = onOpenWebConsole,
+                colors = ButtonDefaults.buttonColors(containerColor = SaraCyan),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("ai_open_inapp_web_btn"),
+            ) {
+                Text("Open In-App Hybrid Console (APK Bridge)", color = Color.Black)
+            }
             if (serverRunning) {
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(8.dp))
                 OutlinedButton(
                     onClick = {
                         launchSettingsIntent(context, Intent(Intent.ACTION_VIEW, Uri.parse(serverUrl)))
@@ -175,6 +291,22 @@ fun AiProviderSettingsScreen(
                 ) {
                     Text("Open SARA Web UI in Browser")
                 }
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = {
+                    onRestartBackgroundServer()
+                    onSyncNowToCloud()
+                },
+                border = BorderStroke(1.dp, SaraEmerald.copy(alpha = 0.65f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("ai_restart_bg_server_btn"),
+            ) {
+                Icon(Icons.Filled.Refresh, contentDescription = null, tint = SaraEmerald)
+                Spacer(modifier = Modifier.padding(4.dp))
+                Text("Restart Server & Sync Queue", color = SaraEmerald)
             }
         }
 
@@ -331,11 +463,13 @@ fun PermissionsDashboardScreen(
     onOpenScreenshotSetup: () -> Unit,
     onOpenBatteryGuide: () -> Unit,
     onBack: () -> Unit,
+    onRequestCameraPermission: () -> Unit = {},
 ) {
     BackHandler(onBack = onBack)
     val context = LocalContext.current
 
     val micGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+    val cameraGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
     val notificationsGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
     } else {
@@ -370,6 +504,22 @@ fun PermissionsDashboardScreen(
                     launchSettingsIntent(context, Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
                 } else {
                     onRequestMicPermission()
+                }
+            },
+        )
+
+        PermissionItemCard(
+            title = "Camera Vision (CAMERA • Front & Back)",
+            granted = cameraGranted,
+            statusText = if (cameraGranted) "Granted" else "Not Granted",
+            rationale = "Allows SARA to see objects, mobile devices, text (OCR), and scenes via Front, Back, or user-controlled Background Camera.",
+            actionLabel = if (cameraGranted) "Open Camera Permissions" else "Grant Camera Access",
+            testTag = "perm_camera_btn",
+            onAction = {
+                if (cameraGranted) {
+                    launchSettingsIntent(context, Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
+                } else {
+                    onRequestCameraPermission()
                 }
             },
         )

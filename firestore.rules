@@ -1,0 +1,181 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string &&
+        id.size() >= 1 &&
+        id.size() <= 128 &&
+        id.matches('^[a-zA-Z0-9._-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll([
+          'uid',
+          'displayName',
+          'email',
+          'languageMode',
+          'operatingMode',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid',
+          'displayName',
+          'email',
+          'languageMode',
+          'operatingMode',
+          'voiceGender',
+          'speechSpeed',
+          'speechPitch',
+          'speakResponsesAloud',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.uid is string &&
+        data.uid == request.auth.uid &&
+        data.displayName is string &&
+        data.displayName.size() >= 1 &&
+        data.displayName.size() <= 120 &&
+        data.email is string &&
+        data.email.size() <= 200 &&
+        data.languageMode is string &&
+        data.languageMode in ['AUTO', 'HINDI', 'HINGLISH', 'ENGLISH'] &&
+        data.operatingMode is string &&
+        data.operatingMode in ['AUTO', 'ONLINE', 'OFFLINE'] &&
+        (!('voiceGender' in data) || (data.voiceGender is string && data.voiceGender in ['FEMALE', 'MALE'])) &&
+        (!('speechSpeed' in data) || (data.speechSpeed is number && data.speechSpeed >= 0.5 && data.speechSpeed <= 2.0)) &&
+        (!('speechPitch' in data) || (data.speechPitch is number && data.speechPitch >= 0.5 && data.speechPitch <= 2.0)) &&
+        (!('speakResponsesAloud' in data) || data.speakResponsesAloud is bool) &&
+        data.createdAt is timestamp &&
+        data.createdAt <= request.time &&
+        data.updatedAt is timestamp &&
+        data.updatedAt <= request.time;
+    }
+
+    function isValidMemory(data) {
+      return data.keys().hasAll([
+          'title',
+          'content',
+          'category',
+          'isUserApproved',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'title',
+          'content',
+          'category',
+          'isUserApproved',
+          'localId',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.title is string &&
+        data.title.size() <= 160 &&
+        data.content is string &&
+        data.content.size() >= 1 &&
+        data.content.size() <= 4000 &&
+        data.category is string &&
+        data.category in ['PREFERENCE', 'PERSONAL_FACT', 'TASK', 'NOTE', 'BUSINESS', 'SUMMARY'] &&
+        data.isUserApproved is bool &&
+        (!('localId' in data) || (data.localId is number && data.localId >= 0)) &&
+        data.createdAt is timestamp &&
+        data.createdAt <= request.time &&
+        data.updatedAt is timestamp &&
+        data.updatedAt <= request.time;
+    }
+
+    function isValidConversation(data) {
+      return data.keys().hasAll([
+          'title',
+          'lastMessage',
+          'agentId',
+          'runMode',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'title',
+          'lastMessage',
+          'agentId',
+          'runMode',
+          'localId',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.title is string &&
+        data.title.size() >= 1 &&
+        data.title.size() <= 200 &&
+        data.lastMessage is string &&
+        data.lastMessage.size() <= 4000 &&
+        data.agentId is string &&
+        data.agentId.size() >= 1 &&
+        data.agentId.size() <= 64 &&
+        data.runMode is string &&
+        data.runMode in ['ONLINE', 'OFFLINE', 'HYBRID'] &&
+        (!('localId' in data) || (data.localId is number && data.localId >= 0)) &&
+        data.createdAt is timestamp &&
+        data.createdAt <= request.time &&
+        data.updatedAt is timestamp &&
+        data.updatedAt <= request.time;
+    }
+
+    match /users/{userId} {
+      allow read: if isOwner(userId);
+      allow create: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming());
+      allow update: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt;
+      allow delete: if isOwner(userId);
+
+      match /memories/{memoryId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+          isValidId(memoryId) &&
+          isValidMemory(incoming());
+        allow update: if isOwner(userId) &&
+          isValidId(memoryId) &&
+          isValidMemory(incoming()) &&
+          incoming().createdAt == existing().createdAt;
+        allow delete: if isOwner(userId);
+      }
+
+      match /conversations/{conversationId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+          isValidId(conversationId) &&
+          isValidConversation(incoming());
+        allow update: if isOwner(userId) &&
+          isValidId(conversationId) &&
+          isValidConversation(incoming()) &&
+          incoming().createdAt == existing().createdAt;
+        allow delete: if isOwner(userId);
+      }
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

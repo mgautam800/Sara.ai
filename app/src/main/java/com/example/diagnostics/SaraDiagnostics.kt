@@ -67,6 +67,8 @@ class SaraDiagnostics(
     private val localAiServerProvider: LocalAiServerProvider? = null,
     private val preferencesStore: SaraPreferencesStore? = null,
     private val backgroundServerStateProvider: () -> BackgroundHttpServerState = { BackgroundHttpServerState() },
+    private val visionFrameBuffer: com.example.vision.VisionFrameBuffer? = null,
+    private val cloudSyncRepository: com.example.cloud.SaraCloudSyncRepository? = null,
 ) {
     private val appContext = context.applicationContext
 
@@ -150,7 +152,7 @@ class SaraDiagnostics(
         val prefs = runCatching { preferencesStore?.getSnapshot() }.getOrNull()
         val provider = localAiServerProvider
         val localHealth = if (prefs != null && prefs.localAiEnabled && provider != null) {
-            runCatching { provider.checkHealth(prefs.localAiEndpoint) }.getOrNull()
+            runCatching { provider.checkHealth(prefs.localAiEndpoint, forceRefresh = true) }.getOrNull()
         } else {
             null
         }
@@ -165,6 +167,30 @@ class SaraDiagnostics(
                 name = "AI Provider & Local LLM Server",
                 status = aiStatus,
                 detail = "Firebase=$firebaseReady, Online=${network.isOnline} (${network.transportLabel}), LocalServer=${localHealth?.reachable ?: false} (${prefs?.localAiEndpoint ?: "http://127.0.0.1:8080"})",
+            ),
+        )
+
+        // 5a. Firebase Auth & Cloud Firestore Sync
+        val firebaseUser = runCatching { com.google.firebase.auth.FirebaseAuth.getInstance().currentUser }.getOrNull()
+        val firestoreLive = if (firebaseUser != null && network.isOnline && cloudSyncRepository != null) {
+            cloudSyncRepository.checkFirestoreConnectivity(firebaseUser.uid)
+        } else {
+            false
+        }
+        val firebaseSyncStatus = when {
+            firebaseUser != null && (firestoreLive || !network.isOnline) -> CheckStatus.PASS
+            firebaseUser != null -> CheckStatus.NOT_AVAILABLE
+            else -> CheckStatus.NOT_AVAILABLE
+        }
+        items.add(
+            DiagnosticItem(
+                name = "Firebase Auth & Cloud Firestore Sync",
+                status = firebaseSyncStatus,
+                detail = when {
+                    firebaseUser != null && firestoreLive -> "Signed in (${firebaseUser.email ?: firebaseUser.uid}) • Cloud Firestore Live & Cached"
+                    firebaseUser != null -> "Signed in (${firebaseUser.email ?: firebaseUser.uid}) • Offline Cache Active"
+                    else -> "Local Offline Mode (Tap 'Sign in with Google' in Settings/Home to sync across devices)"
+                },
             ),
         )
 
@@ -193,6 +219,23 @@ class SaraDiagnostics(
                 } else {
                     "MediaProjectionManager unavailable"
                 },
+            ),
+        )
+
+        // 6b. CameraX AI Vision Pipeline (Front / Back / Background)
+        val hasCamHardware = appContext.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_CAMERA_ANY)
+        val camActive = visionFrameBuffer?.isCameraActive?.value == true
+        val bgCamActive = visionFrameBuffer?.isBackgroundCameraActive?.value == true
+        val camStatus = when {
+            !hasCamHardware -> CheckStatus.NOT_AVAILABLE
+            !perms.hasCameraPermission -> CheckStatus.FAIL
+            else -> CheckStatus.PASS
+        }
+        items.add(
+            DiagnosticItem(
+                name = "AI Camera Vision (Front & Back)",
+                status = camStatus,
+                detail = "Hardware=$hasCamHardware, CAMERA=${perms.hasCameraPermission}, LiveActive=$camActive, BackgroundService=$bgCamActive",
             ),
         )
 

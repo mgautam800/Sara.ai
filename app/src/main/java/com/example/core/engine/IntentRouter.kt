@@ -10,6 +10,10 @@ import com.example.core.model.SystemTelemetry
 import com.example.diagnostics.SaraDiagnostics
 import com.example.diagnostics.SaraErrorLogger
 import com.example.diagnostics.SaraSelfHealingEngine
+import com.example.vision.CameraVisionManager
+import com.example.vision.VisionAiEngine
+import com.example.vision.VisionAnalysisEvent
+import com.example.vision.VisionFrameBuffer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.Flow
@@ -32,6 +36,9 @@ sealed interface RoutedResponseEvent {
         val requiresScreenshotConsent: Boolean = false,
         val memoryApprovalDraft: String? = null,
         val suggestedWebSearchQuery: String? = null,
+        val requiresCameraPermission: Boolean = false,
+        val cameraVisionAction: CameraVisionSubAction? = null,
+        val latencyMs: Long = 0L,
     ) : RoutedResponseEvent
 }
 
@@ -43,6 +50,12 @@ class IntentRouter(
     private val executionHistory: ExecutionHistory,
     private val diagnostics: SaraDiagnostics,
     private val selfHealingEngine: SaraSelfHealingEngine? = null,
+    private val offlineBrain: OfflineHybridBrain = OfflineHybridBrain(),
+    private val memoryLookupProvider: (suspend () -> List<OfflineMemoryItem>)? = null,
+    private val offlineSyncQueue: OfflineSyncQueue? = null,
+    private val visionFrameBuffer: VisionFrameBuffer? = null,
+    private val cameraVisionManager: CameraVisionManager? = null,
+    private val visionAiEngine: VisionAiEngine? = null,
 ) {
     fun routeAndExecute(
         rawCommand: String,
@@ -54,6 +67,7 @@ class IntentRouter(
         attachmentUri: String? = null,
         excludeMessageId: Long? = null,
     ): Flow<RoutedResponseEvent> = flow {
+        val startMs = System.currentTimeMillis()
         val command = rawCommand.trim()
         if (command.isEmpty() && attachmentUri == null) {
             emit(
@@ -62,6 +76,7 @@ class IntentRouter(
                     runMode = effectiveRunMode,
                     finalText = "Koi command nahi mila. Boliye ya type karein.",
                     isError = true,
+                    latencyMs = (System.currentTimeMillis() - startMs).coerceAtLeast(1L),
                 ),
             )
             return@flow
@@ -89,6 +104,167 @@ class IntentRouter(
                     ),
                 )
                 return@flow
+            }
+
+            if (actionResult.cameraVisionSubAction != null) {
+                val subAction = actionResult.cameraVisionSubAction
+                val camManager = cameraVisionManager
+                val frameBuf = visionFrameBuffer
+                val visionEngine = visionAiEngine
+                val hasCamPermission = camManager?.hasCameraPermission() == true
+
+                if (subAction != CameraVisionSubAction.STOP_CAMERA && !hasCamPermission) {
+                    emit(
+                        RoutedResponseEvent.Completed(
+                            agentId = AgentId.VISION,
+                            runMode = EffectiveRunMode.OFFLINE,
+                            finalText = "Camera Vision ke liye CAMERA permission allow karein, phir SARA front/back camera se dekh kar batayegi.",
+                            requiresCameraPermission = true,
+                            cameraVisionAction = subAction,
+                        ),
+                    )
+                    return@flow
+                }
+
+                when (subAction) {
+                    CameraVisionSubAction.OPEN_LIVE -> {
+                        emit(
+                            RoutedResponseEvent.Completed(
+                                agentId = AgentId.VISION,
+                                runMode = effectiveRunMode,
+                                finalText = "SARA AI Camera Vision khol rahi hai. Aap front ya back camera se kuch bhi pooch sakte hain.",
+                                cameraVisionAction = CameraVisionSubAction.OPEN_LIVE,
+                            ),
+                        )
+                        return@flow
+                    }
+                    CameraVisionSubAction.OPEN_FRONT -> {
+                        frameBuf?.setFrontCamera(true)
+                        emit(
+                            RoutedResponseEvent.Completed(
+                                agentId = AgentId.VISION,
+                                runMode = effectiveRunMode,
+                                finalText = "Front Camera Vision khol rahi hoon.",
+                                cameraVisionAction = CameraVisionSubAction.OPEN_FRONT,
+                            ),
+                        )
+                        return@flow
+                    }
+                    CameraVisionSubAction.OPEN_BACK -> {
+                        frameBuf?.setFrontCamera(false)
+                        emit(
+                            RoutedResponseEvent.Completed(
+                                agentId = AgentId.VISION,
+                                runMode = effectiveRunMode,
+                                finalText = "Back Camera Vision khol rahi hoon.",
+                                cameraVisionAction = CameraVisionSubAction.OPEN_BACK,
+                            ),
+                        )
+                        return@flow
+                    }
+                    CameraVisionSubAction.START_BACKGROUND -> {
+                        emit(
+                            RoutedResponseEvent.Completed(
+                                agentId = AgentId.VISION,
+                                runMode = effectiveRunMode,
+                                finalText = "Background AI Camera Vision start kar rahi hoon. Top bar par active privacy notification dikhega.",
+                                cameraVisionAction = CameraVisionSubAction.START_BACKGROUND,
+                            ),
+                        )
+                        return@flow
+                    }
+                    CameraVisionSubAction.SWITCH_LENS -> {
+                        val nextIsFront = !(frameBuf?.isFrontCamera?.value ?: false)
+                        frameBuf?.setFrontCamera(nextIsFront)
+                        emit(
+                            RoutedResponseEvent.Completed(
+                                agentId = AgentId.VISION,
+                                runMode = effectiveRunMode,
+                                finalText = if (nextIsFront) "Front camera par switch kar diya gaya hai." else "Back camera par switch kar diya gaya hai.",
+                                cameraVisionAction = CameraVisionSubAction.SWITCH_LENS,
+                            ),
+                        )
+                        return@flow
+                    }
+                    CameraVisionSubAction.STOP_CAMERA -> {
+                        camManager?.unbindAll()
+                        emit(
+                            RoutedResponseEvent.Completed(
+                                agentId = AgentId.VISION,
+                                runMode = EffectiveRunMode.OFFLINE,
+                                finalText = "SARA Camera Vision band kar diya gaya hai.",
+                                cameraVisionAction = CameraVisionSubAction.STOP_CAMERA,
+                            ),
+                        )
+                        return@flow
+                    }
+                    CameraVisionSubAction.ASK_SCENE -> {
+                        val lower = effectivePrompt.lowercase()
+                        val requestedFront = when {
+                            lower.contains("front camera") || lower.contains("selfie") -> true
+                            lower.contains("back camera") || lower.contains("rear") -> false
+                            else -> frameBuf?.isFrontCamera?.value ?: false
+                        }
+                        if (camManager != null && visionEngine != null) {
+                            camManager.currentLanguageMode = languageMode
+                            emit(
+                                RoutedResponseEvent.Streaming(
+                                    agentId = AgentId.VISION,
+                                    runMode = effectiveRunMode,
+                                    partialText = "SARA camera se live scene dekh rahi hai...",
+                                ),
+                            )
+                            val frame = if (frameBuf?.hasFreshFrame(2_500L) == true && frameBuf.isFrontCamera.value == requestedFront) {
+                                frameBuf.copyLatestFrame()
+                            } else {
+                                camManager.captureSingleFrame(useFrontCamera = requestedFront, languageMode = languageMode)
+                            }
+                            var finalVisionText = "Camera frame capture nahi ho paya. Camera permission aur hardware check karein."
+                            var visionIsError = frame == null
+                            var visionMode = EffectiveRunMode.OFFLINE
+                            visionEngine.analyzeCurrentScene(
+                                question = effectivePrompt,
+                                languageMode = languageMode,
+                                isOnline = effectiveRunMode == EffectiveRunMode.ONLINE,
+                                providedFrame = frame,
+                            ).collect { vEvent ->
+                                when (vEvent) {
+                                    is VisionAnalysisEvent.Streaming -> {
+                                        emit(
+                                            RoutedResponseEvent.Streaming(
+                                                agentId = AgentId.VISION,
+                                                runMode = effectiveRunMode,
+                                                partialText = vEvent.partialText,
+                                            ),
+                                        )
+                                    }
+                                    is VisionAnalysisEvent.Completed -> {
+                                        finalVisionText = vEvent.finalText
+                                        visionIsError = vEvent.isError
+                                        visionMode = if (vEvent.isOnlineResult) EffectiveRunMode.ONLINE else EffectiveRunMode.OFFLINE
+                                    }
+                                }
+                            }
+                            executionHistory.recordExecution(
+                                command = classified.rawCommand,
+                                intentType = classified.intentType.name,
+                                agentId = AgentId.VISION,
+                                success = !visionIsError,
+                                resultMessage = finalVisionText.take(120),
+                            )
+                            emit(
+                                RoutedResponseEvent.Completed(
+                                    agentId = AgentId.VISION,
+                                    runMode = visionMode,
+                                    finalText = finalVisionText,
+                                    isError = visionIsError,
+                                    cameraVisionAction = CameraVisionSubAction.ASK_SCENE,
+                                ),
+                            )
+                            return@flow
+                        }
+                    }
+                }
             }
 
             if (actionResult.runSelfHealAndRepair) {
@@ -169,6 +345,33 @@ class IntentRouter(
             null
         }
 
+        // Fast-path (<5ms): Answer deterministic queries (greetings, time, battery, math, memory recall, help)
+        // immediately in BOTH Online and Offline modes without waiting on remote roundtrips.
+        if (attachmentUri == null) {
+            val memories = runCatching { memoryLookupProvider?.invoke().orEmpty() }.getOrDefault(emptyList())
+            val instant = offlineBrain.tryFastInstantReply(
+                rawPrompt = effectivePrompt,
+                languageMode = languageMode,
+                telemetry = telemetry,
+                memories = memories,
+            )
+            if (!instant.isNullOrBlank()) {
+                val elapsed = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
+                executionHistory.recordExecution(effectivePrompt, classified.intentType.name, targetAgent, true, instant.take(120))
+                emit(
+                    RoutedResponseEvent.Completed(
+                        agentId = targetAgent,
+                        runMode = effectiveRunMode,
+                        finalText = instant,
+                        isError = false,
+                        suggestedWebSearchQuery = searchQueryForBubble,
+                        latencyMs = elapsed,
+                    ),
+                )
+                return@flow
+            }
+        }
+
         if (effectiveRunMode == EffectiveRunMode.ONLINE) {
             emit(
                 RoutedResponseEvent.Streaming(
@@ -208,6 +411,7 @@ class IntentRouter(
                         runMode = EffectiveRunMode.ONLINE,
                         finalText = latest,
                         suggestedWebSearchQuery = searchQueryForBubble,
+                        latencyMs = (System.currentTimeMillis() - startMs).coerceAtLeast(1L),
                     ),
                 )
             } catch (e: TimeoutCancellationException) {
@@ -223,12 +427,22 @@ class IntentRouter(
                 }
                 if (localReply.isNotBlank()) {
                     executionHistory.recordExecution(effectivePrompt, classified.intentType.name, targetAgent, true, localReply.take(120))
-                    emit(RoutedResponseEvent.Completed(targetAgent, EffectiveRunMode.OFFLINE, localReply, suggestedWebSearchQuery = searchQueryForBubble))
+                    emit(RoutedResponseEvent.Completed(targetAgent, EffectiveRunMode.OFFLINE, localReply, suggestedWebSearchQuery = searchQueryForBubble, latencyMs = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)))
                 } else {
-                    val msg = "Online AI timed out. Internet connection check karke dobara try karein."
-                    SaraErrorLogger.warn(TAG, "$msg (${e.localizedMessage})")
-                    executionHistory.recordExecution(effectivePrompt, classified.intentType.name, targetAgent, false, msg)
-                    emit(RoutedResponseEvent.Completed(targetAgent, EffectiveRunMode.ONLINE, msg, isError = true, suggestedWebSearchQuery = searchQueryForBubble))
+                    SaraErrorLogger.warn(TAG, "Online AI timed out (${e.localizedMessage}); routing to OfflineHybridBrain.")
+                    val memories = runCatching { memoryLookupProvider?.invoke().orEmpty() }.getOrDefault(emptyList())
+                    val hybridReply = offlineBrain.generateReply(
+                        rawPrompt = effectivePrompt,
+                        languageMode = languageMode,
+                        telemetry = telemetry,
+                        memories = memories,
+                        cloudFallbackNote = true,
+                    )
+                    if (hybridReply.shouldQueueForOnlineSync) {
+                        offlineSyncQueue?.enqueue(effectivePrompt, conversationId, languageMode)
+                    }
+                    executionHistory.recordExecution(effectivePrompt, classified.intentType.name, targetAgent, true, hybridReply.text.take(120))
+                    emit(RoutedResponseEvent.Completed(targetAgent, EffectiveRunMode.OFFLINE, hybridReply.text, isError = false, suggestedWebSearchQuery = searchQueryForBubble, latencyMs = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)))
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -245,12 +459,22 @@ class IntentRouter(
                 }
                 if (localReply.isNotBlank()) {
                     executionHistory.recordExecution(effectivePrompt, classified.intentType.name, targetAgent, true, localReply.take(120))
-                    emit(RoutedResponseEvent.Completed(targetAgent, EffectiveRunMode.OFFLINE, localReply, suggestedWebSearchQuery = searchQueryForBubble))
+                    emit(RoutedResponseEvent.Completed(targetAgent, EffectiveRunMode.OFFLINE, localReply, suggestedWebSearchQuery = searchQueryForBubble, latencyMs = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)))
                 } else {
-                    val msg = "Online AI error: ${e.localizedMessage ?: "Unable to connect to Gemini AI."}"
-                    SaraErrorLogger.error(TAG, msg, e)
-                    executionHistory.recordExecution(effectivePrompt, classified.intentType.name, targetAgent, false, msg)
-                    emit(RoutedResponseEvent.Completed(targetAgent, EffectiveRunMode.ONLINE, msg, isError = true, suggestedWebSearchQuery = searchQueryForBubble))
+                    SaraErrorLogger.error(TAG, "Online AI failed; merging with OfflineHybridBrain", e)
+                    val memories = runCatching { memoryLookupProvider?.invoke().orEmpty() }.getOrDefault(emptyList())
+                    val hybridReply = offlineBrain.generateReply(
+                        rawPrompt = effectivePrompt,
+                        languageMode = languageMode,
+                        telemetry = telemetry,
+                        memories = memories,
+                        cloudFallbackNote = true,
+                    )
+                    if (hybridReply.shouldQueueForOnlineSync) {
+                        offlineSyncQueue?.enqueue(effectivePrompt, conversationId, languageMode)
+                    }
+                    executionHistory.recordExecution(effectivePrompt, classified.intentType.name, targetAgent, true, hybridReply.text.take(120))
+                    emit(RoutedResponseEvent.Completed(targetAgent, EffectiveRunMode.OFFLINE, hybridReply.text, isError = false, suggestedWebSearchQuery = searchQueryForBubble, latencyMs = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)))
                 }
             }
         } else {
@@ -277,24 +501,29 @@ class IntentRouter(
                         finalText = localReply,
                         isError = false,
                         suggestedWebSearchQuery = searchQueryForBubble,
+                        latencyMs = (System.currentTimeMillis() - startMs).coerceAtLeast(1L),
                     ),
                 )
             } else {
-                val offlineReply = when (languageMode) {
-                    LanguageMode.HINDI ->
-                        "अभी ऑफ़लाइन मोड सक्रिय है। ऑफ़लाइन में आप ऐप खोल सकते हैं, अनइंस्टॉल/सेटिंग्स डायलॉग खोल सकते हैं, स्क्रीनशॉट ले सकते हैं, और मेमोरी देख सकते हैं। AI कोडिंग, रिसर्च और बातचीत के लिए इंटरनेट ऑन करें या Local AI Server (127.0.0.1:8080) कनेक्ट करें।"
-                    LanguageMode.ENGLISH ->
-                        "Offline mode is active. Offline you can launch/uninstall apps, open all Android Settings, take screenshots, query Memory, and run Diagnostics. Connect to internet or a local llama.cpp server (127.0.0.1:8080) for full AI chat."
-                    else ->
-                        "Abhi Offline mode active hai. Offline mein aap apps khol/uninstall kar sakte hain, all Settings open kar sakte hain, screenshot le sakte hain, aur Memory check kar sakte hain. Full AI ke liye internet on karein ya Local Server (127.0.0.1:8080) connect karein."
+                val memories = runCatching { memoryLookupProvider?.invoke().orEmpty() }.getOrDefault(emptyList())
+                val hybridReply = offlineBrain.generateReply(
+                    rawPrompt = effectivePrompt,
+                    languageMode = languageMode,
+                    telemetry = telemetry,
+                    memories = memories,
+                    cloudFallbackNote = false,
+                )
+                if (hybridReply.shouldQueueForOnlineSync) {
+                    offlineSyncQueue?.enqueue(effectivePrompt, conversationId, languageMode)
                 }
                 emit(
                     RoutedResponseEvent.Completed(
                         agentId = targetAgent,
                         runMode = EffectiveRunMode.OFFLINE,
-                        finalText = offlineReply,
+                        finalText = hybridReply.text,
                         isError = false,
                         suggestedWebSearchQuery = searchQueryForBubble,
+                        latencyMs = (System.currentTimeMillis() - startMs).coerceAtLeast(1L),
                     ),
                 )
             }

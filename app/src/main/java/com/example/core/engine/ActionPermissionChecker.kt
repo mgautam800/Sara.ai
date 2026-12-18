@@ -15,6 +15,7 @@ data class PermissionStatusReport(
     val isSpeechRecognizerAvailable: Boolean,
     val isBatteryOptimizationExempt: Boolean,
     val isMicPrivacyEnabled: Boolean,
+    val hasCameraPermission: Boolean = false,
 )
 
 class ActionPermissionChecker(
@@ -28,6 +29,13 @@ class ActionPermissionChecker(
         return ContextCompat.checkSelfPermission(
             appContext,
             Manifest.permission.RECORD_AUDIO,
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    fun hasCameraPermission(): Boolean {
+        return ContextCompat.checkSelfPermission(
+            appContext,
+            Manifest.permission.CAMERA,
         ) == PackageManager.PERMISSION_GRANTED
     }
 
@@ -53,6 +61,7 @@ class ActionPermissionChecker(
             isSpeechRecognizerAvailable = recognitionEngine.isServiceAvailable(),
             isBatteryOptimizationExempt = isBatteryOptimizationExempt(),
             isMicPrivacyEnabled = prefs.micPrivacyEnabled,
+            hasCameraPermission = hasCameraPermission(),
         )
     }
 }

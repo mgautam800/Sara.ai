@@ -1231,11 +1231,25 @@ class SkydiveActionPlanner {
     }
 
     private fun isCameraPhotoOrCompoundCommand(lower: String): Boolean {
+        if (isSaraVisionCommand(lower)) return false
         val mentionsCamera = lower.contains("camera") || lower.contains("camra")
         val wantsCapture = hasCameraCaptureVerb(lower)
         val wantsMin = hasMinimizeVerb(lower)
         if (mentionsCamera && (wantsCapture || wantsMin)) return true
         if ((lower.contains("photo") || lower.contains("selfie") || lower.contains("picture")) && wantsCapture) {
+            return true
+        }
+        return false
+    }
+
+    private fun isSaraVisionCommand(lower: String): Boolean {
+        if (lower.contains("system camera") || lower.contains("phone camera app")) return false
+        if (lower.contains("mere saamne") || lower.contains("saamne kya") || lower.contains("samne kya") ||
+            lower.contains("kya dikh raha") || lower.contains("kya dikhai") || lower.contains("background camera") ||
+            lower.contains("camera band") || lower.contains("stop camera") || lower.contains("ai vision") ||
+            lower.contains("vision kholo") || lower.contains("camera on") || lower.contains("front camera") ||
+            lower.contains("back camera") || lower.contains("rear camera")
+        ) {
             return true
         }
         return false
