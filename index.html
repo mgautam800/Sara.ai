@@ -1050,54 +1050,105 @@
 
       function toggleVoice() {
         unlockSpeechSynthesis();
+        if (window.SaraAndroidBridge && typeof window.SaraAndroidBridge.startNativeVoice === "function") {
+          try {
+            const reqId = "voice_" + Date.now();
+            setOrbState("LISTENING");
+            setTaskProgress("Native Mic sun raha hai...", 35);
+            isListening = true;
+            applyPreferences();
+            pendingNativeRequests.set(reqId, {
+              resolve: (data) => {
+                isListening = false;
+                applyPreferences();
+                const spoken = data && data.transcript ? String(data.transcript).trim() : "";
+                if (spoken) {
+                  el.commandInput.value = spoken;
+                  runCommand(spoken);
+                } else {
+                  const errMsg = (data && data.error) ? String(data.error) : "Awaz sunayi nahi di, dubara try karein.";
+                  setOrbState("STANDBY");
+                  setTaskProgress(errMsg, 0);
+                  pushMessage("sara", errMsg, "Voice Check", false);
+                  speak(errMsg);
+                }
+              },
+              reject: () => {
+                isListening = false;
+                applyPreferences();
+                setOrbState("STANDBY");
+              }
+            });
+            window.SaraAndroidBridge.startNativeVoice(reqId);
+            return;
+          } catch (_) {
+            isListening = false;
+            applyPreferences();
+          }
+        }
+
         const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
         if (!SpeechRec) {
-          const msg = "Is browser mein Web Speech Recognition nahi mila. Aap niche likh kar bhej sakte hain ya SARA APK ka mic button use karein.";
+          const msg = "Is browser/preview mein mic recognition blocked ya unsupported hai. Aap niche likh kar Send dabaye — main bolkar jawab doongi!";
           pushMessage("sara", msg, "Voice Check", false);
           speak(msg);
+          try { el.commandInput.focus(); } catch (_) {}
           return;
         }
         if (isListening && recognition) {
-          recognition.stop();
+          try { recognition.stop(); } catch (_) {}
           return;
         }
         if ("speechSynthesis" in window) {
-          window.speechSynthesis.cancel();
+          try { window.speechSynthesis.cancel(); } catch (_) {}
         }
-        recognition = new SpeechRec();
-        recognition.lang = prefs.lang === "hindi" ? "hi-IN" : prefs.lang === "hinglish" ? "en-IN" : "en-US";
-        recognition.interimResults = true;
-        recognition.maxAlternatives = 1;
+        try {
+          recognition = new SpeechRec();
+          recognition.lang = prefs.lang === "hindi" ? "hi-IN" : prefs.lang === "hinglish" ? "en-IN" : "en-US";
+          recognition.interimResults = true;
+          recognition.maxAlternatives = 1;
 
-        recognition.onstart = () => {
-          isListening = true;
-          setOrbState("LISTENING");
-          setTaskProgress("Sun rahi hoon...", 35);
-          applyPreferences();
-        };
+          recognition.onstart = () => {
+            isListening = true;
+            setOrbState("LISTENING");
+            setTaskProgress("Sun rahi hoon...", 35);
+            applyPreferences();
+          };
 
-        recognition.onresult = (event) => {
-          const transcript = Array.from(event.results).map(r => r[0].transcript).join("").trim();
-          el.commandInput.value = transcript;
-          if (event.results[event.results.length - 1].isFinal && transcript) {
-            runCommand(transcript);
-          }
-        };
+          recognition.onresult = (event) => {
+            const transcript = Array.from(event.results).map(r => r[0].transcript).join("").trim();
+            el.commandInput.value = transcript;
+            if (event.results[event.results.length - 1].isFinal && transcript) {
+              runCommand(transcript);
+            }
+          };
 
-        recognition.onerror = (ev) => {
+          recognition.onerror = (ev) => {
+            isListening = false;
+            applyPreferences();
+            setOrbState("STANDBY");
+            const notice = "Voice notice (" + (ev && ev.error ? ev.error : "mic") + "): Mic access allow karein ya type karke Send karein.";
+            setTaskProgress(notice, 0);
+            pushMessage("sara", notice, "Voice Check", false);
+            speak(notice);
+          };
+
+          recognition.onend = () => {
+            isListening = false;
+            applyPreferences();
+            if (!isBusy) setOrbState("STANDBY");
+          };
+
+          recognition.start();
+        } catch (startErr) {
           isListening = false;
           applyPreferences();
           setOrbState("STANDBY");
-          setTaskProgress("Voice notice: " + ev.error, 0);
-        };
-
-        recognition.onend = () => {
-          isListening = false;
-          applyPreferences();
-          if (!isBusy) setOrbState("STANDBY");
-        };
-
-        recognition.start();
+          const msg = "Mic start nahi ho paya (" + (startErr && startErr.message ? startErr.message : "blocked") + "). Aap niche type karke Send karein!";
+          pushMessage("sara", msg, "Voice Check", false);
+          speak(msg);
+          try { el.commandInput.focus(); } catch (_) {}
+        }
       }
 
       function tryNativeBridgeCommand(cmd) {
@@ -1214,7 +1265,7 @@
       async function runInbuiltHybridBrain(cmd) {
         const lower = cmd.toLowerCase().trim();
 
-        // 1. Android Settings / System Shortcuts (solves "Setting open" cleanly without :8080 fetch failure!)
+        /* 1. Android Settings / System Shortcuts */
         if (/(setting|settings|wi-?fi|wifi|bluetooth|display|brightness|sound|volume)/i.test(lower)) {
           let action = "android.settings.SETTINGS";
           let label = "Android Settings";
@@ -1233,7 +1284,7 @@
           };
         }
 
-        // 2. YouTube / Maps / Google Search / App shortcuts
+        /* 2. YouTube / Maps / Google Search / App shortcuts */
         if (lower.includes("youtube")) {
           const cleanQ = cmd.replace(/^(hey\s+sara|sara)\s*/i, "").replace(/(youtube|kholo|open|par|pe|chala|chalao)/gi, " ").trim();
           const url = cleanQ ? ("https://www.youtube.com/results?search_query=" + encodeURIComponent(cleanQ)) : "https://www.youtube.com";
@@ -1260,7 +1311,7 @@
           }
         }
 
-        // 3. Battery
+        /* 3. Battery */
         if (lower.includes("battery") || lower.includes("charge")) {
           if (navigator.getBattery) {
             try {
@@ -1276,7 +1327,7 @@
           return { reply: "Is browser mein direct battery telemetry restricted hai.", meta: "Device Telemetry", shouldQueue: false };
         }
 
-        // 4. Date & Time
+        /* 4. Date & Time */
         if (/(time|samay|baje|date|tarikh|today|din|aaj)/i.test(lower)) {
           const now = new Date();
           return {
@@ -1286,7 +1337,7 @@
           };
         }
 
-        // 5. Offline Notes & Memory Vault
+        /* 5. Offline Notes & Memory Vault */
         if (/^(save note|remember|yaad rakho|note save|note likho)\b/i.test(lower)) {
           const content = cmd.replace(/^(save note|remember|yaad rakho|note save|note likho)[:\s]*/i, "").trim();
           if (content) {
@@ -1311,7 +1362,7 @@
           return { reply: "Aapke saved notes:\n" + recent, meta: "Offline Memory Vault", shouldQueue: false };
         }
 
-        // 6. Math & Percentages
+        /* 6. Math & Percentages */
         const pctMatch = lower.match(/(\d+(?:\.\d+)?)\s*%\s*(?:of|ka)\s*(\d+(?:\.\d+)?)/);
         if (pctMatch) {
           const ans = (Number(pctMatch[1]) / 100) * Number(pctMatch[2]);
@@ -1325,7 +1376,7 @@
           }
         }
 
-        // 7. Health / Server Check
+        /* 7. Health / Server Check */
         if (lower.includes("health check") || lower.includes("endpoint health")) {
           const backendOk = await checkBackendHealth(false);
           const llmOk = await testEndpoint(true);
@@ -1338,7 +1389,7 @@
           };
         }
 
-        // 8. Greetings & Capabilities
+        /* 8. Greetings & Capabilities */
         if (/^(hi|hello|hey|namaste|namaskar|sara|hey sara|hii)$/i.test(lower) || lower.includes("kaise ho") || lower.includes("how are you")) {
           return {
             reply: "Namaste! Main SARA hoon. Mera Online aur Offline dono engine sync hokar kaam kar raha hai — aap bolkar kuch bhi pooch sakte hain.",
@@ -1504,7 +1555,7 @@
         setTaskProgress("Hybrid Engine process kar raha hai...", 40);
 
         try {
-          // Tier 1: Direct Native APK Bridge (inside SARA app WebView)
+          /* Tier 1: Direct Native APK Bridge (inside SARA app WebView) */
           if (hasNativeBridge()) {
             try {
               const nativeRes = await tryNativeBridgeCommand(text);
@@ -1512,14 +1563,14 @@
                 setTaskProgress("Executed in SARA APK", 100);
                 const meta = (nativeRes.agent || "SARA") + " • " + (nativeRes.runMode || "HYBRID");
                 pushMessage("sara", nativeRes.reply, meta, false);
-                // Native bridge speaks via SpeechResponseEngine; only fallback if silent
+                /* Native bridge speaks via SpeechResponseEngine; fallback if silent */
                 if (!window.SaraAndroidBridge.speak) speak(nativeRes.reply);
                 return;
               }
             } catch (_) {}
           }
 
-          // Tier 2: Android Background HTTP Backend (when APK service runs alongside browser)
+          /* Tier 2: Android Background HTTP Backend (when APK service runs alongside browser) */
           try {
             const backendData = await tryAndroidBackendCommand(text);
             if (backendData && backendData.reply) {
@@ -1532,13 +1583,13 @@
             }
           } catch (backendErr) {
             if (backendErr && backendErr.name === "AbortError") {
-              // Fast timeout fallback to Tier 3 without showing error
+              /* Fast timeout fallback to Tier 3 without showing error */
             }
             backendConnected = false;
             el.backendLabel.textContent = "Inbuilt Hybrid Brain";
           }
 
-          // Tier 3: Inbuilt Hybrid Device/Offline Brain
+          /* Tier 3: Inbuilt Hybrid Device/Offline Brain */
           setTaskProgress("Inbuilt Hybrid Engine running...", 65);
           const localOutcome = await runInbuiltHybridBrain(text);
           if (localOutcome !== null) {
@@ -1548,7 +1599,7 @@
             return;
           }
 
-          // Tier 4: Optional :8080 Local LLM ONLY if reachable (zero red errors if absent)
+          /* Tier 4: Optional :8080 Local LLM ONLY if reachable */
           setTaskProgress("Checking AI Engine...", 80);
           const optionalReply = await queryOptionalLlmIfReachable(text);
           if (optionalReply) {
@@ -1558,7 +1609,7 @@
             return;
           }
 
-          // Seamless Inbuilt Offline-to-Online Sync Fallback (NEVER shows ugly "Failed to fetch" error!)
+          /* Seamless Inbuilt Offline-to-Online Sync Fallback */
           enqueueForSync(text);
           const hybridOfflineText = prefs.lang === "hindi"
             ? "मैंने \"" + text + "\" को ऑफ़लाइन सिंक कतार में सहेज लिया है। SARA Android ऐप या इंटरनेट से जुड़ते ही इसका पूरा AI उत्तर अपने-आप सिंक होकर बोलकर सुनाया जाएगा।"

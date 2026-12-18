@@ -103,8 +103,57 @@ private class SaraWebNativeBridge(
     }
 
     @JavascriptInterface
+    fun startNativeVoice(requestId: String) {
+        val hasMic = androidx.core.content.ContextCompat.checkSelfPermission(
+            container.appContext,
+            android.Manifest.permission.RECORD_AUDIO,
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (!hasMic) {
+            val payloadJson = mapAdapter.toJson(mapOf("error" to "Microphone permission allow karein, phir mic icon dubaye."))
+            val jsReqId = stringAdapter.toJson(requestId)
+            val jsPayload = stringAdapter.toJson(payloadJson)
+            webViewProvider()?.post {
+                webViewProvider()?.evaluateJavascript(
+                    "window.__onSaraNativeResult && window.__onSaraNativeResult($jsReqId, $jsPayload);",
+                    null,
+                )
+            }
+            return
+        }
+        scope.launch {
+            val prefs = container.preferencesStore.getSnapshot()
+            container.recognitionEngine.startListening(
+                languageMode = prefs.languageMode,
+                onResult = { spoken ->
+                    val payloadJson = mapAdapter.toJson(mapOf("transcript" to spoken))
+                    val jsReqId = stringAdapter.toJson(requestId)
+                    val jsPayload = stringAdapter.toJson(payloadJson)
+                    webViewProvider()?.post {
+                        webViewProvider()?.evaluateJavascript(
+                            "window.__onSaraNativeResult && window.__onSaraNativeResult($jsReqId, $jsPayload);",
+                            null,
+                        )
+                    }
+                },
+                onError = { err ->
+                    val payloadJson = mapAdapter.toJson(mapOf("error" to err))
+                    val jsReqId = stringAdapter.toJson(requestId)
+                    val jsPayload = stringAdapter.toJson(payloadJson)
+                    webViewProvider()?.post {
+                        webViewProvider()?.evaluateJavascript(
+                            "window.__onSaraNativeResult && window.__onSaraNativeResult($jsReqId, $jsPayload);",
+                            null,
+                        )
+                    }
+                },
+            )
+        }
+    }
+
+    @JavascriptInterface
     fun stopAll() {
         container.skydiveAutomationEngine.cancel()
+        container.recognitionEngine.cancelAndRelease()
         container.speechEngine.stop()
     }
 

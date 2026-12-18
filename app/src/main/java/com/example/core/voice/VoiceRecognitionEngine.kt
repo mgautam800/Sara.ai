@@ -48,6 +48,22 @@ class VoiceRecognitionEngine(
         onResult: (String) -> Unit,
         onError: (String) -> Unit,
     ) {
+        startListeningInternal(
+            languageMode = languageMode,
+            preferOffline = false,
+            allowOfflineRetry = true,
+            onResult = onResult,
+            onError = onError,
+        )
+    }
+
+    private fun startListeningInternal(
+        languageMode: LanguageMode,
+        preferOffline: Boolean,
+        allowOfflineRetry: Boolean,
+        onResult: (String) -> Unit,
+        onError: (String) -> Unit,
+    ) {
         mainHandler.post {
             if (!SpeechRecognizer.isRecognitionAvailable(appContext)) {
                 val msg = "Android Speech Recognition service unavailable on this device. Use keyboard input."
@@ -106,13 +122,32 @@ class VoiceRecognitionEngine(
                         if (myGen != sessionGeneration) return
                         sessionGeneration++
                         cancelWatchdog()
+                        destroyInternal()
+                        sessionManager.releaseMicOwnerSync(MicSessionOwner.SPEECH_RECOGNIZER)
+
+                        if (allowOfflineRetry &&
+                            !preferOffline &&
+                            (error == SpeechRecognizer.ERROR_NETWORK ||
+                                error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT ||
+                                error == SpeechRecognizer.ERROR_SERVER)
+                        ) {
+                            SaraErrorLogger.warn(TAG, "Speech network error=$error; retrying with offline recognizer.")
+                            startListeningInternal(
+                                languageMode = languageMode,
+                                preferOffline = true,
+                                allowOfflineRetry = false,
+                                onResult = onResult,
+                                onError = onError,
+                            )
+                            return
+                        }
+
                         val message = mapSpeechError(error)
                         _state.value = _state.value.copy(
                             isListening = false,
                             rmsNormalized = 0f,
                             lastError = message,
                         )
-                        sessionManager.releaseMicOwnerSync(MicSessionOwner.SPEECH_RECOGNIZER)
                         SaraErrorLogger.warn(TAG, "SpeechRecognizer error=$error: $message")
                         onError(message)
                     }
@@ -161,7 +196,11 @@ class VoiceRecognitionEngine(
                     putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 900L)
                     putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 700L)
                     putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 400L)
+                    if (preferOffline) {
+                        putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+                    }
                 }
+                scheduleWatchdog(myGen, onError, timeoutMs = 6_000L)
                 sr.startListening(intent)
             }.onFailure { e ->
                 sessionGeneration++
@@ -193,10 +232,14 @@ class VoiceRecognitionEngine(
         }
     }
 
-    private fun scheduleWatchdog(expectedGen: Long, onError: (String) -> Unit) {
+    private fun scheduleWatchdog(
+        expectedGen: Long,
+        onError: (String) -> Unit,
+        timeoutMs: Long = 14_000L,
+    ) {
         cancelWatchdog()
         val runnable = Runnable {
-            if (expectedGen == sessionGeneration && _state.value.isListening) {
+            if (expectedGen == sessionGeneration) {
                 sessionGeneration++
                 SaraErrorLogger.warn(TAG, "SpeechRecognizer watchdog recovered hung listening session.")
                 destroyInternal()
@@ -210,7 +253,7 @@ class VoiceRecognitionEngine(
             }
         }
         timeoutWatchdogRunnable = runnable
-        mainHandler.postDelayed(runnable, 14_000L)
+        mainHandler.postDelayed(runnable, timeoutMs)
     }
 
     private fun cancelWatchdog() {

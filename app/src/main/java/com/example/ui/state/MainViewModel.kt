@@ -766,6 +766,9 @@ class MainViewModel(
                             assistantState = if (it.isEmergencyStopped) AssistantState.STOPPED else AssistantState.STANDBY,
                         )
                     }
+                    if (_uiState.value.speakResponsesAloud && !_uiState.value.isEmergencyStopped) {
+                        speakText(errorMsg)
+                    }
                 },
             )
         } else {
@@ -782,6 +785,9 @@ class MainViewModel(
                             lastCommandError = true,
                             assistantState = if (it.isEmergencyStopped) AssistantState.STOPPED else AssistantState.STANDBY,
                         )
+                    }
+                    if (_uiState.value.speakResponsesAloud && !_uiState.value.isEmergencyStopped) {
+                        speakText(errorMsg)
                     }
                 },
             )

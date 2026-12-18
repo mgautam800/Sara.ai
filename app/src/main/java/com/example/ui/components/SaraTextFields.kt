@@ -115,6 +115,14 @@ fun SaraOutlinedTextField(
         keyboardOptions = keyboardOptions,
         onKeyboardAction = latestOnKeyboardAction?.let { action ->
             KeyboardActionHandler {
+                val currentText = textFieldState.text.toString()
+                if (currentText != latestValue) {
+                    if (selfEmittedValues.size >= 24) {
+                        selfEmittedValues.removeFirst()
+                    }
+                    selfEmittedValues.addLast(currentText)
+                    latestOnValueChange(currentText)
+                }
                 focusManager.clearFocus()
                 action()
             }

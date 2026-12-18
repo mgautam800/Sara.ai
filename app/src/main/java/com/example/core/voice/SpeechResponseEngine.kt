@@ -254,6 +254,22 @@ class SpeechResponseEngine(context: Context) {
                 }
             }
 
+            if (speakStatus != TextToSpeech.SUCCESS) {
+                @Suppress("DEPRECATION")
+                runCatching {
+                    engine.language = Locale.getDefault()
+                    engine.defaultVoice?.let { engine.voice = it }
+                }
+                chunks.forEachIndexed { index, chunk ->
+                    val queueMode = if (index == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
+                    val uttId = if (index == chunks.lastIndex) finalUtteranceId else "${finalUtteranceId}_$index"
+                    val status = engine.speak(chunk, queueMode, params, uttId)
+                    if (index == 0) {
+                        speakStatus = status
+                    }
+                }
+            }
+
             isPendingSpeak = false
             if (speakStatus == TextToSpeech.SUCCESS) {
                 _isSpeaking.value = true
